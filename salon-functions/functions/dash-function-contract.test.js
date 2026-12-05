@@ -43,7 +43,7 @@ test("monitor-only mode cannot queue or execute outbound Dash changes", () => {
   assert.match(functionsSource, /messageUpdate\.eventType = "dash_appointment_added"/);
   assert.match(functionsSource, /messageUpdate\.eventType = "dash_appointment_conflict"/);
   assert.match(runnerSource, /visibleToAllStaff: true/);
-  assert.match(runnerSource, /dashImportReceiptId: entityId/);
+  assert.match(runnerSource, /dashImportReceiptId: status === "available" \? entityId : null/);
 });
 
 test("does not expose the retired in-calendar Dash audit callables", () => {

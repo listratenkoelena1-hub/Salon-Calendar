@@ -1048,13 +1048,62 @@ function buildDashMonitorDetail(detail = {}, localStaff = null) {
   };
 }
 
+const DASH_AVAILABILITY_TEXT = {
+  matched_existing: "Already in Calendar.",
+  off: "Technician is off at this time.",
+  busy: "Technician is busy. Contact the client to offer another time or technician.",
+  insufficient: "Not enough time for this service.",
+  canceled: "Canceled in Dash Booking.",
+  rescheduled: "Rescheduled in Dash Booking.",
+  unavailable: "Availability could not be verified."
+};
+
+function classifyDashMonitorAvailability(detail, localStaff, appointments, offWork) {
+  const match = findDashCalendarMatch(detail, appointments, localStaff);
+  if (match.appointment) return { status: "matched_existing", match };
+  if (!localStaff?.id || localStaff.active === false ||
+    !Number.isInteger(detail.start) || detail.start < 0 ||
+    !Number.isInteger(detail.duration) || detail.duration < 1) return { status: "unavailable", match };
+  const request = { ...detail, staffId: localStaff.id };
+  const atStart = findDashRequestConflict({ detail: { ...request, duration: 1 }, offWork });
+  if (atStart.conflict) return { status: "off", match };
+  if (findDashRequestConflict({ detail: { ...request, duration: 1 }, appointments }).conflict) {
+    return { status: "busy", match };
+  }
+  if (detail.start + detail.duration > 49 ||
+    findDashRequestConflict({ detail: request, appointments, offWork }).conflict) {
+    return { status: "insufficient", match };
+  }
+  return { status: match.confidence === "ambiguous" ? "unavailable" : "available", match };
+}
+
+async function checkDashMonitorAvailability(db, detail, localStaff, appointments = null) {
+  if (!localStaff?.id) return classifyDashMonitorAvailability(detail, localStaff, appointments || [], []);
+  const [byDate, offSnap, weeklySnap] = await Promise.all([
+    appointments ? Promise.resolve(null) : db.collection("appointments").where("date", "==", detail.date).get(),
+    db.collection("OffWork").where("date", "==", detail.date).get(),
+    db.collection("WeeklyOff").where("staffId", "==", localStaff.id).get()
+  ]);
+  const manual = offSnap.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+  const exceptions = new Set(manual.filter(record =>
+    record.staffId === localStaff.id && record.weeklyException === true
+  ).map(record => record.weeklyId));
+  const weekly = getWeeklyOffOccurrencesForDate(
+    weeklySnap.docs.map(weeklyRuleFromSnapshot).filter(rule => !exceptions.has(rule.id)),
+    detail.date, localStaff.id
+  );
+  return classifyDashMonitorAvailability(detail, localStaff,
+    appointments || byDate.docs.map(doc => ({ ...doc.data(), id: doc.id })), manual.concat(weekly));
+}
+
 function buildDashMonitorMessageDoc({
   FieldValue,
   Timestamp,
   detail,
   localStaff,
   staffRecords,
-  possibleDuplicateWarning = ""
+  possibleDuplicateWarning = "",
+  availability = { status: "unavailable" }
 }) {
   const activeStaffIds = staffRecords
     .filter(staff => staff.active !== false && staff.id && staff.id !== ANYONE_ID)
@@ -1064,14 +1113,19 @@ function buildDashMonitorMessageDoc({
   const audienceStaffIds = activeStaffIds;
   const importantStaffIds = isAnyone ? activeStaffIds : assignedStaffIds;
   const entityId = getDashRequestDocumentId(detail?.dashBookingId || "unknown");
+  const status = availability.status;
+  const linked = availability.match?.appointment;
+  const message = buildDashMonitorMessage(detail).replace(
+    "\n\nPlease check your time availability. If you have enough time, add this appointment to Calendar.", ""
+  );
   return {
     ...buildDashMessageDoc({
       FieldValue,
       Timestamp,
-      message: buildDashMonitorMessage(detail, possibleDuplicateWarning),
+      message: [message, DASH_AVAILABILITY_TEXT[status], possibleDuplicateWarning].filter(Boolean).join("\n\n"),
       eventType: "dash_appointment_detected",
-      entityType: "dashBooking",
-      entityId,
+      entityType: linked ? "appointment" : "dashBooking",
+      entityId: linked?.id || entityId,
       staffId: localStaff?.id || "",
       staffName: localStaff?.name || detail?.staffName || "",
       staffRecords,
@@ -1082,8 +1136,10 @@ function buildDashMonitorMessageDoc({
     audienceStaffIds,
     importantStaffIds,
     staffDefaultPriority: "secondary",
-    dashImportReceiptId: entityId,
-    dashImportStatus: "pending"
+    dashImportReceiptId: status === "available" ? entityId : null,
+    dashImportStatus: status === "available" ? "pending" : status,
+    dashAddAvailability: status,
+    dashPossibleDuplicate: Boolean(possibleDuplicateWarning)
   };
 }
 
@@ -1601,6 +1657,9 @@ async function importDashAppointment({
     ]);
     const existingStatus = String(existingReceipt.data()?.status || "");
     const canRetryConflict = canRetryDashImportReceipt(existingStatus, allowConflictRetry);
+    if (allowConflictRetry && ["canceled", "rescheduled"].includes(existingStatus)) {
+      return { status: existingStatus };
+    }
     if (
       (existingReceipt.exists && isTerminalIncomingStatus(existingStatus) && !canRetryConflict) ||
       existingAppointment.exists
@@ -1623,6 +1682,10 @@ async function importDashAppointment({
     const appointments = appointmentsSnap.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
     const manualOffWork = offWorkSnap.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
     const weeklyOffRecords = weeklyOffSnap.docs.map(weeklyRuleFromSnapshot);
+    if (allowConflictRetry) {
+      const match = findDashCalendarMatch(detailWithStaff, appointments, localStaff);
+      if (match.appointment) return { status: "duplicate", appointmentId: match.appointment.id };
+    }
     const weeklyExceptions = new Set(manualOffWork
       .filter(record => record.weeklyException === true && record.weeklyId)
       .map(record => record.weeklyId));
@@ -1913,14 +1976,43 @@ async function processDashMonitorAlerts({ db, FieldValue, Timestamp, client, map
       continue;
     }
     if (item.kind !== "created") {
-      await notificationRef.set({
+      const isChange = ["canceled", "rescheduled"].includes(item.kind);
+      const batch = db.batch();
+      batch.set(notificationRef, {
         notificationKey: item.notificationKey,
         dashBookingId: detail.dashBookingId,
-        status: "monitor_ignored",
+        status: isChange ? item.kind : "monitor_ignored",
         monitorOnly: true,
         processedAt: FieldValue.serverTimestamp()
       }, { merge: true });
-      report.ignored += 1;
+      if (isChange) {
+        const localStaff = resolveLocalStaffForDashName(staffRecords, detail.staffName, mappings);
+        const receiptId = getDashRequestDocumentId(detail.dashBookingId);
+        const eventType = `dash_appointment_${item.kind}`;
+        const when = `${detail.date} at ${minutesToTime(slotToMinutes(detail.start))}`;
+        const body = item.kind === "canceled"
+          ? `Canceled in Dash Booking: ${detail.client} with ${detail.staffName}, ${when}.`
+          : `Rescheduled in Dash Booking: ${detail.client} with ${detail.staffName}. New time: ${when}.`;
+        batch.set(db.collection("staffMessages").doc(`dash_change_${item.notificationKey}`), buildDashMessageDoc({
+          FieldValue, Timestamp, message: body, eventType, entityType: "dashBooking",
+          entityId: receiptId, staffId: localStaff?.id, staffName: detail.staffName, staffRecords
+        }));
+        // Keep stale add links from adding the old date. No calendar appointment is auto-moved.
+        batch.set(db.collection(DASH_RECEIPT_COLLECTION).doc(receiptId), {
+          dashBookingId: detail.dashBookingId, status: item.kind, monitorOnly: true,
+          processedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+        for (const prefix of ["dash_monitor_", "dash_calendar_"]) {
+          const ref = db.collection("staffMessages").doc(prefix + receiptId);
+          if ((await ref.get()).exists) batch.update(ref, {
+            dashImportReceiptId: null, dashImportStatus: item.kind, dashAddAvailability: item.kind
+          });
+        }
+        report.alerted += 1;
+      } else {
+        report.ignored += 1;
+      }
+      await batch.commit();
       continue;
     }
 
@@ -1975,6 +2067,7 @@ async function processDashMonitorAlerts({ db, FieldValue, Timestamp, client, map
       }, duplicateBookingCandidates)
     );
     const messageRef = db.collection("staffMessages").doc(`dash_monitor_${entityId}`);
+    const availability = await checkDashMonitorAvailability(db, monitoredDetail, localStaff);
     const batch = db.batch();
     batch.set(notificationRef, {
       notificationKey: item.notificationKey,
@@ -2000,7 +2093,8 @@ async function processDashMonitorAlerts({ db, FieldValue, Timestamp, client, map
       detail: monitoredDetail,
       localStaff,
       staffRecords,
-      possibleDuplicateWarning
+      possibleDuplicateWarning,
+      availability
     }));
     await batch.commit();
     duplicateBookingCandidates.push(dashReceiptToDuplicateCandidate({
@@ -2026,7 +2120,8 @@ function normalizeDashMatchText(value) {
 function findDashCalendarMatch(detail, appointments, localStaff) {
   const dashId = String(detail?.dashBookingId || "").trim();
   const byDashId = appointments.filter(appointment =>
-    dashId && String(appointment.dashBookingId || "").trim() === dashId
+    dashId && appointment.canceled !== true && appointment.noShow !== true &&
+    String(appointment.dashBookingId || "").trim() === dashId
   );
   if (byDashId.length === 1) return { appointment: byDashId[0], confidence: "dash_id" };
 
@@ -2044,7 +2139,9 @@ function findDashCalendarMatch(detail, appointments, localStaff) {
     const appointmentClient = normalizeDashMatchText(appointment.client);
     const appointmentService = normalizeDashMatchText(appointment.note);
     const sameClient = client && appointmentClient && (client === appointmentClient || client.includes(appointmentClient) || appointmentClient.includes(client));
-    const sameService = !service || !appointmentService || service.includes(appointmentService) || appointmentService.includes(service);
+    const sameService = service && appointmentService &&
+      (service === appointmentService || (Math.min(service.length, appointmentService.length) >= 8 &&
+        (service.includes(appointmentService) || appointmentService.includes(service))));
     return sameClient && sameService;
   });
   return strong.length === 1
@@ -2118,7 +2215,8 @@ async function processDashCalendarMonitorAlerts({
         service: detail.service
       }, duplicateBookingCandidates)
     );
-    const match = findDashCalendarMatch(monitoredDetail, appointments, localStaff);
+    const availability = await checkDashMonitorAvailability(db, monitoredDetail, localStaff, appointments);
+    const match = availability.match;
     const messageRef = db.collection("staffMessages").doc(`dash_calendar_${entityId}`);
     const batch = db.batch();
 
@@ -2186,7 +2284,8 @@ async function processDashCalendarMonitorAlerts({
         detail: monitoredDetail,
         localStaff,
         staffRecords,
-        possibleDuplicateWarning
+        possibleDuplicateWarning,
+        availability
       });
       messageDoc.title = "Dash Booking appointment received";
       messageDoc.body = [
@@ -2228,7 +2327,8 @@ async function processDashCalendarMonitorAlerts({
       detail: monitoredDetail,
       localStaff,
       staffRecords,
-      possibleDuplicateWarning
+      possibleDuplicateWarning,
+      availability
     });
     if (match.confidence === "ambiguous") {
       messageDoc.title = "Dash Booking needs review";
@@ -2240,6 +2340,7 @@ async function processDashCalendarMonitorAlerts({
     batch.set(canonicalRef, {
       dashBookingId: detail.dashBookingId,
       status: "calendar_alerted",
+      notificationKey: entityId,
       monitorOnly: true,
       localStaffId: localStaff?.id || "",
       matchConfidence: match.confidence,
@@ -2393,6 +2494,8 @@ async function runDashSyncCycle({
       parseError: incomingNotifications.parseError ?? null
     });
     if (config.inboundEnabled && config.monitorOnly && config.inboundBaselineComplete) {
+      stage = "refresh_legacy_alerts";
+      await refreshLegacyDashAlerts({ db, FieldValue, Timestamp, mappings });
       stage = "read_calendar";
       const today = dateKeyInTimeZone();
       const scanDays = clampInteger(calendarMonitorHorizonDays, 1, config.horizonDays, 1);
@@ -2445,6 +2548,47 @@ async function runDashSyncCycle({
   }
 }
 
+async function refreshLegacyDashAlerts({ db, FieldValue, Timestamp, mappings }) {
+  const [messages, staffSnap] = await Promise.all([
+    db.collection("staffMessages").where("dashImportStatus", "==", "pending").get(),
+    db.collection("staff").get()
+  ]);
+  const staffRecords = [{ id: ANYONE_ID, name: "Anyone" },
+    ...staffSnap.docs.map(doc => ({ ...doc.data(), id: doc.id }))];
+  let reviewed = 0;
+  for (const doc of messages.docs) {
+    const message = doc.data();
+    if (message.dashAddAvailability || !message.dashImportReceiptId) continue;
+    if (reviewed++ >= 30) break;
+    const receipt = (await db.collection(DASH_RECEIPT_COLLECTION).doc(message.dashImportReceiptId).get()).data();
+    const detail = receipt?.detail;
+    const staff = resolveLocalStaffForDashName(staffRecords, detail?.staffName, mappings);
+    let availability = { status: "unavailable" };
+    if (["canceled", "rescheduled"].includes(receipt?.status)) availability = { status: receipt.status };
+    else if (detail?.dashBookingId && !getDashMonitorIgnoreReason(detail)) {
+      availability = await checkDashMonitorAvailability(db, buildDashMonitorDetail(detail, staff), staff);
+    }
+    if (!detail?.dashBookingId) {
+      await doc.ref.update({ dashAddAvailability: "unavailable" });
+      continue;
+    }
+    const warning = String(message.body || "").match(/⚠️ POSSIBLE DUPLICATE BOOKING[\s\S]*$/)?.[0] || "";
+    const updated = buildDashMonitorMessageDoc({
+      FieldValue, Timestamp, detail, localStaff: staff, staffRecords,
+      availability, possibleDuplicateWarning: warning
+    });
+    await db.runTransaction(async tx => {
+      const snapshot = await tx.get(doc.ref);
+      if (!snapshot.exists || snapshot.data()?.dashImportStatus !== "pending" ||
+        snapshot.data()?.dashAddAvailability) return;
+      const { body, dashImportReceiptId, dashImportStatus, dashAddAvailability,
+        dashPossibleDuplicate, entityType, entityId } = updated;
+      tx.update(doc.ref, { body, dashImportReceiptId, dashImportStatus, dashAddAvailability,
+        dashPossibleDuplicate, entityType, entityId });
+    });
+  }
+}
+
 module.exports = {
   APPOINTMENT_SCHEDULE_COLLECTION,
   DASH_CONFIG_COLLECTION,
@@ -2460,6 +2604,9 @@ module.exports = {
   buildDashMonitorDetail,
   buildDashMonitorMessage,
   buildDashMonitorOutcomeMessage,
+  checkDashMonitorAvailability,
+  classifyDashMonitorAvailability,
+  DASH_AVAILABILITY_TEXT,
   buildDashMonitorMessageDoc,
   findDashCalendarMatch,
   buildDashOutboundMismatchMessage,

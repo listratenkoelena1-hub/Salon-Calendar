@@ -1891,6 +1891,12 @@ body.manager-user #calendarUpdateBtn {
   opacity: 0.65;
 }
 
+.staff-notification-dash-action--caution {
+  background: #dce4e9;
+  border-color: #9aaebc;
+  color: #15191d;
+}
+
 .staff-notification-kind.key {
   color: #c5443f;
 }
@@ -12728,8 +12734,8 @@ function renderStaffNotifications() {
       ? `<button type="button" class="staff-notification-dash-action" data-dash-confirm-id="${escapeHtml(item.entityId)}" data-dash-notification-id="${escapeHtml(item.id)}">Confirm</button>`
       : '';
     const dashAddAction = item.eventType === 'dash_appointment_detected' &&
-      item.dashImportReceiptId && item.dashImportStatus !== 'imported'
-      ? `<button type="button" class="staff-notification-dash-action" data-dash-add-receipt-id="${escapeHtml(item.dashImportReceiptId)}" data-dash-notification-id="${escapeHtml(item.id)}">Add to calendar</button>`
+      item.dashImportReceiptId && item.dashImportStatus === 'pending' && item.dashAddAvailability === 'available'
+      ? `<button type="button" class="staff-notification-dash-action${item.dashPossibleDuplicate === true ? ' staff-notification-dash-action--caution' : ''}" data-dash-add-receipt-id="${escapeHtml(item.dashImportReceiptId)}" data-dash-notification-id="${escapeHtml(item.id)}">Add to Calendar</button>`
       : '';
     const cardActions = item.isDashPreviewDemo === true
       ? ''
@@ -12816,7 +12822,7 @@ function renderStaffNotifications() {
       } finally {
         if (button.isConnected) {
           button.disabled = false;
-          button.textContent = 'Add to calendar';
+          button.textContent = 'Add to Calendar';
         }
       }
     });
@@ -13364,7 +13370,7 @@ async function addDashAppointmentFromMessage(receiptId, notificationId) {
       showToast('The Dash Booking technician is not linked. Please ask the manager to check it.', 'warning', 6000);
       return;
     }
-    showToast('This Dash Booking appointment could not be opened', 'warning', 6000);
+    showToast(result.message || 'This Dash Booking appointment could not be opened', 'warning', 6000);
   } catch (error) {
     console.error('Dash Booking appointment could not be opened:', error);
     showToast(error?.message || 'Dash Booking appointment could not be opened', 'error', 6000);
@@ -17566,7 +17572,7 @@ window.addEventListener('DOMContentLoaded', () => {
 </button>
 <div id="toastContainer"></div>
 <script>
-const CALENDAR_APP_VERSION = '2026-11-13.1';
+const CALENDAR_APP_VERSION = '2026-12-05.1';
 let calendarServiceWorkerRegistration = null;
 let calendarUpdateReloadRequested = false;
 let calendarAvailableVersion = '';

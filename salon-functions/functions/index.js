@@ -112,6 +112,9 @@ const {
   getDailyReconciliationWindows,
   getDashPollingWindow,
   buildDashMonitorOutcomeMessage,
+  buildDashMonitorDetail,
+  checkDashMonitorAvailability,
+  DASH_AVAILABILITY_TEXT,
   importDashAppointment,
   loadDashConfig,
   loadDashMappings,
@@ -2360,6 +2363,9 @@ exports.addDashMonitorAppointment = onCall(
 
     const receipt = receiptSnap.data() || {};
     const detail = receipt.detail || null;
+    if (["canceled", "rescheduled"].includes(receipt.status)) {
+      return { status: receipt.status };
+    }
     if (!detail?.dashBookingId || !receipt.notificationKey) {
       throw new HttpsError("failed-precondition", "This Dash Booking alert cannot be added automatically.");
     }
@@ -2378,13 +2384,18 @@ exports.addDashMonitorAppointment = onCall(
     }
 
     if (request.data?.preview === true) {
+      const currentDetail = buildDashMonitorDetail(detail, resolvedStaff);
+      const availability = await checkDashMonitorAvailability(db, currentDetail, resolvedStaff);
+      if (availability.status !== "available") {
+        return { status: availability.status, message: DASH_AVAILABILITY_TEXT[availability.status] };
+      }
       return {
         status: "draft",
         draft: {
           date: String(detail.date || ""),
           staffId: resolvedStaff.id,
           start: Number(detail.start),
-          duration: Math.max(1, Number(detail.duration) || 1),
+          duration: currentDetail.duration,
           client: String(detail.client || ""),
           note: String(detail.service || ""),
           dashBookingId: String(detail.dashBookingId || "")
@@ -2434,7 +2445,6 @@ exports.addDashMonitorAppointment = onCall(
       requestedByKey: actor.staffId || actor.uid
     });
 
-    const monitorMessageRef = db.collection("staffMessages").doc(`dash_monitor_${receiptId}`);
     const messageUpdate = {
       dashImportStatus: result.status,
       dashImportRequestedBy: actor.label,
@@ -2456,7 +2466,10 @@ exports.addDashMonitorAppointment = onCall(
       messageUpdate.eventType = "dash_appointment_conflict";
       messageUpdate.entityType = "dashBooking";
     }
-    await monitorMessageRef.set(messageUpdate, { merge: true });
+    await Promise.all(["dash_monitor_", "dash_calendar_"].map(async prefix => {
+      const ref = db.collection("staffMessages").doc(prefix + receiptId);
+      if ((await ref.get()).exists) await ref.update(messageUpdate);
+    }));
 
     return result;
   }

@@ -33,7 +33,9 @@ test("calendar interface has no experimental Dash audit window or callable depen
 test("monitor-only Dash alerts open an editable appointment draft before saving", () => {
   assert.match(calendarHtml, /httpsCallable\(functions, "addDashMonitorAppointment"\)/);
   assert.match(calendarHtml, /data-dash-add-receipt-id/);
-  assert.match(calendarHtml, />Add to calendar<\/button>/);
+  assert.match(calendarHtml, />Add to Calendar<\/button>/);
+  assert.match(calendarHtml, /item\.dashAddAvailability === 'available'/);
+  assert.match(calendarHtml, /item\.dashPossibleDuplicate === true \? ' staff-notification-dash-action--caution'/);
   assert.match(calendarHtml, /addDashMonitorAppointment\(\{ receiptId, preview: true \}\)/);
   assert.match(calendarHtml, /openDashAppointmentImportDraft\(result\.draft, receiptId, notificationId\)/);
   assert.match(calendarHtml, /pendingDashImportDraft/);

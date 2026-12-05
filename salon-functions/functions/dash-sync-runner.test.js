@@ -11,6 +11,7 @@ const {
   buildDashMonitorMessage,
   buildDashMonitorOutcomeMessage,
   buildDashMonitorMessageDoc,
+  classifyDashMonitorAvailability,
   buildDashOutboundMismatchMessage,
   buildDefaultConfig,
   canRetryDashImportReceipt,
@@ -345,7 +346,8 @@ test("monitor-only alerts are visible to all and Important only for the assigned
     Timestamp,
     detail,
     localStaff: staffRecords[0],
-    staffRecords
+    staffRecords,
+    availability: { status: "available" }
   });
   assert.equal(assigned.visibleToManager, true);
   assert.equal(assigned.visibleToAllStaff, true);
@@ -354,8 +356,7 @@ test("monitor-only alerts are visible to all and Important only for the assigned
   assert.equal(assigned.staffDefaultPriority, "secondary");
   assert.match(assigned.dashImportReceiptId, /^dash_[a-f0-9]{8,40}$/);
   assert.equal(assigned.dashImportStatus, "pending");
-  assert.match(assigned.body, /Please check your time availability/);
-  assert.match(assigned.body, /If you have enough time, add this appointment to Calendar/);
+  assert.doesNotMatch(assigned.body, /Please check your time availability/);
   assert.doesNotMatch(assigned.body, /Nothing was changed/);
 
   const anyone = buildDashMonitorMessageDoc({
@@ -370,6 +371,34 @@ test("monitor-only alerts are visible to all and Important only for the assigned
   assert.deepEqual(anyone.importantStaffIds, ["staff-1", "staff-2"]);
   assert.equal(anyone.staffDefaultPriority, "secondary");
   assert.doesNotMatch(buildDashMonitorMessage(detail), /Added to the calendar automatically/);
+});
+
+test("only offers an add action for a complete free slot, even when a possible duplicate exists", () => {
+  const staff = { id: "olena", name: "Olena" };
+  const detail = { date: "2026-12-05", start: 12, duration: 6, staffName: "Olena",
+    client: "Test Client", service: "Manicure", dashBookingId: "dash-test" };
+  const other = { id: "other", date: detail.date, staffId: staff.id,
+    start: 12, duration: 3, client: "Other Client", note: "Pedicure" };
+  const cases = [
+    [[], [], "available", ""],
+    [[], [{ date: detail.date, staffId: staff.id, allDay: true }], "off", "Technician is off at this time."],
+    [[other], [], "busy", "Technician is busy."],
+    [[{ ...other, start: 15 }], [], "insufficient", "Not enough time for this service."],
+    [[{ ...other, client: detail.client, note: detail.service }], [], "matched_existing", "Already in Calendar."]
+  ];
+  for (const [appointments, offWork, expected, copy] of cases) {
+    const availability = classifyDashMonitorAvailability(detail, staff, appointments, offWork);
+    assert.equal(availability.status, expected);
+    const message = buildDashMonitorMessageDoc({
+      FieldValue: { serverTimestamp: () => "SERVER_TIME" },
+      Timestamp: { fromDate: date => date.getTime() },
+      detail, localStaff: staff, staffRecords: [staff], availability,
+      possibleDuplicateWarning: "⚠️ POSSIBLE DUPLICATE BOOKING"
+    });
+    assert.equal(Boolean(message.dashImportReceiptId), expected === "available");
+    assert.equal(message.dashPossibleDuplicate, true);
+    assert.ok(message.body.includes(copy));
+  }
 });
 
 test("replaces a Dash monitor prompt with clear imported and conflict outcomes", () => {
