@@ -8,6 +8,8 @@ const html = fs.readFileSync(path.join(calendarDir, 'index.html'), 'utf8');
 const assistant = fs.readFileSync(path.join(calendarDir, 'manager-assistant.js'), 'utf8');
 const server = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
 
+const calendarStyles = fs.readFileSync(path.join(__dirname, '../../salon-calendar/calendar-layout.css'), 'utf8');
+
 test('Buddha counts rendered prompts and only the first response once, without sending action IDs with parameters', () => {
   assert.match(assistant, /recordUsage\(usagePromptKind, 'shown'\)/);
   assert.match(assistant, /recordUsage\(usagePromptKind, event, !usageResponded\);\s*usageResponded = true/);
@@ -45,8 +47,8 @@ test('focused Buddha integration includes only the requested scheduling helpers'
 });
 
 test('manager Update stays centered while other roles keep the existing placement', () => {
-  assert.match(html, /#calendarUpdateBtn\s*\{[\s\S]*?left:\s*16px\s*!important/);
-  assert.match(html, /body\.manager-user #calendarUpdateBtn\s*\{[\s\S]*?left:\s*50%\s*!important[\s\S]*?translateX\(-50%\)/);
+  assert.match(calendarStyles, /#calendarUpdateBtn\s*\{[\s\S]*?left:\s*16px\s*!important/);
+  assert.match(calendarStyles, /body\.manager-user #calendarUpdateBtn\s*\{[\s\S]*?left:\s*50%\s*!important[\s\S]*?translateX\(-50%\)/);
   assert.match(html, /classList\.toggle\('manager-user', currentUserRole === 'manager'\)/);
 });
 

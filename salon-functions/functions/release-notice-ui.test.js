@@ -11,6 +11,8 @@ const calendarHtml = fs.readFileSync(
 );
 const functionsSource = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
 
+const calendarStyles = fs.readFileSync(path.join(__dirname, '../../salon-calendar/calendar-layout.css'), 'utf8');
+
 test("the chat translation update notice contains the approved English copy", () => {
   assert.match(calendarHtml, /Meet the New Update/);
   assert.match(calendarHtml, /Chat messages can now be translated directly in Messenger/);
@@ -42,8 +44,8 @@ test("Close snoozes for four hours while dismissal lasts until the notice versio
 });
 
 test("the update Close button is compact and right-aligned", () => {
-  assert.match(calendarHtml, /#releaseNoticeModal \.staff-onboarding-actions button \{[\s\S]*?flex: 0 0 auto;[\s\S]*?width: auto;[\s\S]*?min-width: 86px;/);
-  assert.match(calendarHtml, /\.staff-onboarding-actions \{[\s\S]*?justify-content: flex-end;/);
+  assert.match(calendarStyles, /#releaseNoticeModal \.staff-onboarding-actions button \{[\s\S]*?flex: 0 0 auto;[\s\S]*?width: auto;[\s\S]*?min-width: 86px;/);
+  assert.match(calendarStyles, /\.staff-onboarding-actions \{[\s\S]*?justify-content: flex-end;/);
 });
 
 test("the same release notice version is enforced by the browser and server", () => {

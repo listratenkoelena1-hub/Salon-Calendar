@@ -11,6 +11,8 @@ const calendarHtml = fs.readFileSync(
 );
 const functionsSource = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
 
+const calendarStyles = fs.readFileSync(path.join(__dirname, '../../salon-calendar/calendar-layout.css'), 'utf8');
+
 test("appointment layout separates Client, Group, and Client History", () => {
   const clientIndex = calendarHtml.indexOf('class="ap-row ap-client-row"');
   const groupIndex = calendarHtml.indexOf('id="appointmentGroupRow"');
@@ -32,13 +34,13 @@ test("appointment group stays beside Client for staff and on its own row for man
     calendarHtml,
     /id="appointmentGroupRow"[\s\S]*?<span class="ap-label">Group<\/span>[\s\S]*?id="appointmentGroupWrap"/
   );
-  assert.match(calendarHtml, /grid-template-columns: max-content minmax\(0, 2fr\) minmax\(0, 1fr\)/);
+  assert.match(calendarStyles, /grid-template-columns: max-content minmax\(0, 2fr\) minmax\(0, 1fr\)/);
   assert.match(calendarHtml, /appointmentGroupStaffReadonly\.classList\.toggle\('is-hidden', canEditGroup \|\| !text\)/);
   assert.doesNotMatch(calendarHtml, /id="appointmentGroupReadonly"/);
   assert.match(calendarHtml, /const suffix = names\.length \? ' - ' \+ names\.join\(', '\) : '';/);
-  assert.match(calendarHtml, /\.appointment-group-select \{[\s\S]*?max-width: calc\(100% - 44px\);/);
-  assert.match(calendarHtml, /\.appointment-group-select \{[\s\S]*?text-overflow: ellipsis;/);
-  assert.doesNotMatch(calendarHtml, /\.appointment-group-select\.has-overflow/);
+  assert.match(calendarStyles, /\.appointment-group-select \{[\s\S]*?max-width: calc\(100% - 44px\);/);
+  assert.match(calendarStyles, /\.appointment-group-select \{[\s\S]*?text-overflow: ellipsis;/);
+  assert.doesNotMatch(calendarStyles, /\.appointment-group-select\.has-overflow/);
   assert.doesNotMatch(calendarHtml, /updateAppointmentGroupSelectOverflow/);
 });
 
@@ -57,10 +59,10 @@ test("Client History uses the compact minimal table treatment", () => {
 
   assert.doesNotMatch(historyModalHtml, /aria-label="Close Client History">×<\/button>/);
   assert.match(historyModalHtml, /Details<span class="client-history-header-note">\(Tap to Open\)<\/span>/);
-  assert.match(calendarHtml, /\.client-history-client-name \{\s*font-weight: 700;/);
-  assert.match(calendarHtml, /\.client-history-table-wrap \{[\s\S]*?overflow: auto;[\s\S]*?margin-top: 10px;[\s\S]*?-webkit-overflow-scrolling: touch;/);
-  assert.match(calendarHtml, /\.client-history-table \{[\s\S]*?width: max-content;[\s\S]*?min-width: 0;/);
-  assert.match(calendarHtml, /\.client-history-details-link \{[\s\S]*?text-decoration: none;/);
+  assert.match(calendarStyles, /\.client-history-client-name \{\s*font-weight: 700;/);
+  assert.match(calendarStyles, /\.client-history-table-wrap \{[\s\S]*?overflow: auto;[\s\S]*?margin-top: 10px;[\s\S]*?-webkit-overflow-scrolling: touch;/);
+  assert.match(calendarStyles, /\.client-history-table \{[\s\S]*?width: max-content;[\s\S]*?min-width: 0;/);
+  assert.match(calendarStyles, /\.client-history-details-link \{[\s\S]*?text-decoration: none;/);
 });
 
 test("Client History phone is conditionally returned only to a manager", () => {

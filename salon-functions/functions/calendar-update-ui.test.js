@@ -9,6 +9,7 @@ const calendarHtml = fs.readFileSync(
   path.join(__dirname, "..", "..", "salon-calendar", "index.html"),
   "utf8"
 );
+const calendarStyles = fs.readFileSync(path.join(__dirname, '../../salon-calendar/calendar-layout.css'), 'utf8');
 const serviceWorkerSource = fs.readFileSync(
   path.join(__dirname, "..", "..", "salon-calendar", "sw.js"),
   "utf8"
@@ -31,7 +32,7 @@ test("calendar update control is hidden until a new version is ready", () => {
 });
 
 test("calendar update control stays at the lower-left edge", () => {
-  const updateButtonCss = calendarHtml.match(/#calendarUpdateBtn \{([^}]+)\}/)?.[1] || '';
+  const updateButtonCss = calendarStyles.match(/#calendarUpdateBtn \{([^}]+)\}/)?.[1] || '';
   assert.match(updateButtonCss, /left: 16px !important;/);
   assert.match(updateButtonCss, /right: auto !important;/);
   assert.match(updateButtonCss, /bottom: 90px;/);

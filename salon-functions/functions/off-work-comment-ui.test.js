@@ -10,13 +10,15 @@ const calendarHtml = fs.readFileSync(
   "utf8"
 );
 
+const calendarStyles = fs.readFileSync(path.join(__dirname, '../../salon-calendar/calendar-layout.css'), 'utf8');
+
 test("off-work modal exposes one optional comment field above a horizontal time range", () => {
   const commentIndex = calendarHtml.indexOf('id="offComment"');
   const timeRangeIndex = calendarHtml.indexOf('id="offTimeRange"');
 
   assert.ok(commentIndex > 0);
   assert.ok(timeRangeIndex > commentIndex);
-  assert.match(calendarHtml, /#offTimeRange\s*\{[\s\S]*?padding-top:\s*8px/);
+  assert.match(calendarStyles, /#offTimeRange\s*\{[\s\S]*?padding-top:\s*8px/);
   assert.match(calendarHtml, /class="off-time-range-row"[\s\S]*id="offStart"[\s\S]*id="offEnd"/);
 });
 
@@ -31,7 +33,7 @@ test("off-work comments are normalized, persisted for every source, and rendered
 });
 
 test("off-work comment card fades only when its text overflows", () => {
-  assert.match(calendarHtml, /\.off-work-comment-overlay\.has-overflow/);
+  assert.match(calendarStyles, /\.off-work-comment-overlay\.has-overflow/);
   assert.match(calendarHtml, /overlay\.scrollHeight > overlay\.clientHeight \+ 1/);
 });
 

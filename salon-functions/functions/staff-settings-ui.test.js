@@ -14,6 +14,8 @@ const functionsSource = fs.readFileSync(
   "utf8"
 );
 
+const calendarStyles = fs.readFileSync(path.join(__dirname, '../../salon-calendar/calendar-layout.css'), 'utf8');
+
 test("staff settings labels and manager online-booking controls are present", () => {
   assert.match(
     calendarHtml,
@@ -71,11 +73,11 @@ test("staff settings actions are outside the independently scrolling table", () 
   assert.ok(footerStart > scrollStart, "footer must follow the scrolling table");
   assert.ok(closeButton > footerStart && closeButton < footerEnd, "Close must live in the fixed footer");
   assert.match(
-    calendarHtml,
+    calendarStyles,
     /#staffModal #staffScroll\{[\s\S]*?overflow: auto;/
   );
   assert.match(
-    calendarHtml,
+    calendarStyles,
     /#staffModal \.staff-modal-actions\{[\s\S]*?flex: 0 0 auto;/
   );
 });

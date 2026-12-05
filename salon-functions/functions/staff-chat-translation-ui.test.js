@@ -9,6 +9,7 @@ const calendarHtml = fs.readFileSync(
   path.join(__dirname, "..", "..", "salon-calendar", "index.html"),
   "utf8"
 );
+const calendarStyles = fs.readFileSync(path.join(__dirname, '../../salon-calendar/calendar-layout.css'), 'utf8');
 const functionsSource = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
 
 test("translation is restricted to ordinary canonical chat messages", () => {
@@ -27,8 +28,8 @@ test("chat cards detect the source language and render only the other two choice
 });
 
 test("language actions share the sender row without changing the message width", () => {
-  const headerCss = calendarHtml.match(/\.staff-message-chat-header \{([^}]+)\}/)?.[1] || "";
-  const actionsCss = calendarHtml.match(/\.staff-message-language-actions \{([^}]+)\}/)?.[1] || "";
+  const headerCss = calendarStyles.match(/\.staff-message-chat-header \{([^}]+)\}/)?.[1] || "";
+  const actionsCss = calendarStyles.match(/\.staff-message-language-actions \{([^}]+)\}/)?.[1] || "";
   assert.match(headerCss, /display: flex/);
   assert.match(headerCss, /justify-content: space-between/);
   assert.match(actionsCss, /flex: 0 0 auto/);
