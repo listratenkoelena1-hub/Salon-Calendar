@@ -47,6 +47,17 @@ test("monitor-only Dash alerts open an editable appointment draft before saving"
   assert.match(calendarHtml, /window\.closeAppointment = \(\) => \{[\s\S]*?pendingDashImportDraft = null;/);
 });
 
+test("old Dash cards replace the generic instruction with a verified status or safe fallback", () => {
+  const display = calendarHtml.match(/function getStaffNotificationDisplayBody\(item\) \{[\s\S]*?\n\}/)[0];
+  const render = new Function("normalizeStaffNotificationSenderLabel", `return (${display})`)(() => "");
+  const item = { eventType: "dash_appointment_detected", dashImportStatus: "pending",
+    body: "Appointment\n\nPlease check your time availability. If you have enough time, add this appointment to Calendar.\n\nPossible Duplicate Booking" };
+  assert.match(render(item), /Availability could not be verified\./);
+  assert.match(render({ ...item, dashAddAvailability: "off" }), /Technician is off at this time\./);
+  assert.match(render({ ...item, dashAddAvailability: "off" }), /Possible Duplicate Booking/);
+  assert.doesNotMatch(render({ ...item, dashAddAvailability: "available" }), /Please check|could not be verified/);
+});
+
 test("Bookings tab replaces Unread and contains every Online and Dash booking message", () => {
   assert.match(calendarHtml, /data-message-filter="bookings">Bookings<\/button>/);
   assert.doesNotMatch(calendarHtml, /data-message-filter="unread">Unread<\/button>/);

@@ -2480,6 +2480,14 @@ async function runDashSyncCycle({
     stage = "read_notifications";
     const client = createDashBrowserClient(page, { dryRun: config.monitorOnly || !config.writeEnabled });
     const mappings = await loadDashMappings(db);
+    if (config.inboundEnabled && config.monitorOnly && config.inboundBaselineComplete) {
+      try {
+        await refreshLegacyDashAlerts({ db, FieldValue, Timestamp, mappings });
+      } catch (error) {
+        // A repair of old messages must not prevent reading new Dash events.
+        console.warn("Dash Booking legacy alert refresh failed", { code: error?.code || "unknown" });
+      }
+    }
     const incomingNotifications = config.inboundEnabled
       ? config.inboundBaselineComplete
         ? config.monitorOnly
@@ -2494,8 +2502,6 @@ async function runDashSyncCycle({
       parseError: incomingNotifications.parseError ?? null
     });
     if (config.inboundEnabled && config.monitorOnly && config.inboundBaselineComplete) {
-      stage = "refresh_legacy_alerts";
-      await refreshLegacyDashAlerts({ db, FieldValue, Timestamp, mappings });
       stage = "read_calendar";
       const today = dateKeyInTimeZone();
       const scanDays = clampInteger(calendarMonitorHorizonDays, 1, config.horizonDays, 1);

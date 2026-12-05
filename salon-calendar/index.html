@@ -12892,7 +12892,22 @@ function normalizeStaffNotificationSenderLabel(value) {
 }
 
 function getStaffNotificationDisplayBody(item) {
-  const rawBody = String(item?.body || item?.title || 'Message');
+  let rawBody = String(item?.body || item?.title || 'Message');
+  const oldDashPrompt = /Please check your time availability\. If you have enough time, add this appointment to Calendar\./i;
+  if (item?.eventType === 'dash_appointment_detected' && oldDashPrompt.test(rawBody)) {
+    const status = item.dashAddAvailability || item.dashImportStatus;
+    const hints = {
+      off: 'Technician is off at this time.',
+      busy: 'Technician is busy. Contact the client to offer another time or technician.',
+      insufficient: 'Not enough time for this service.',
+      matched_existing: 'Already in Calendar.',
+      canceled: 'Canceled in Dash Booking.',
+      rescheduled: 'Rescheduled in Dash Booking.',
+      available: ''
+    };
+    rawBody = rawBody.replace(oldDashPrompt,
+      Object.hasOwn(hints, status) ? hints[status] : 'Availability could not be verified.').trim();
+  }
   const sender = normalizeStaffNotificationSenderLabel(item?.senderLabel);
   if (!sender) return rawBody;
   const lines = rawBody.split(/\r?\n/);
@@ -17572,7 +17587,7 @@ window.addEventListener('DOMContentLoaded', () => {
 </button>
 <div id="toastContainer"></div>
 <script>
-const CALENDAR_APP_VERSION = '2026-12-05.1';
+const CALENDAR_APP_VERSION = '2026-12-05.2';
 let calendarServiceWorkerRegistration = null;
 let calendarUpdateReloadRequested = false;
 let calendarAvailableVersion = '';
