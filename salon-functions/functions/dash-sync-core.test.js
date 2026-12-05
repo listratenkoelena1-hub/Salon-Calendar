@@ -318,6 +318,22 @@ test("parses the current View Appointment page with linked client and split staf
   assert.equal(detail.staffName, "Lan");
 });
 
+test("parses the new detail layout with dot-separated duration and technician", () => {
+  for (const durationLine of ["30min · Olena", "30min ·\nOlena", "30min\n·\nOlena"]) {
+    const detail = parseDashAppointmentDetail({
+      url: "https://www.partnersdash.com/appointments/view?aid=new-layout",
+      clientHint: "Sample Client",
+      text: ["View Appointment", "Saturday, 05 Dec 2026", "11:00 am – 11:30 am",
+        "30min", "Dash Booking", "Confirmed", "SERVICES (1)", "11:00 am",
+        "Manicure", durationLine, "Subtotal", "30min"].join("\n")
+    });
+    assert.equal(detail.staffName, "Olena");
+    assert.equal(detail.date, "2026-12-05");
+    assert.equal(detail.duration, 2);
+    assert.equal(detail.service, "Manicure");
+  }
+});
+
 test("sums every sequential service in one Dash appointment", () => {
   const detail = parseDashAppointmentDetail({
     url: "https://www.partnersdash.com/appointments/view?aid=multi-service",

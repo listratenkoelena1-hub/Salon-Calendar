@@ -525,9 +525,12 @@ function parseDashAppointmentDetail({ text, url = "", clientHint = "", clientUrl
     .filter(index => index >= 0);
   const timeLine = timeIndexes.length ? lines[timeIndexes[0]] : "";
   const startMinutes = timeToMinutes(timeLine);
+  const durationStaffPattern = /^((?:\d+\s*h)(?:\s*\d+\s*min)?|\d+\s*min)\s*([-·])\s*(.*)$/i;
   const durationStaffIndexes = lines
     .map((line, index) => (
-      /^\s*(?:(?:\d+\s*h)(?:\s*\d+\s*min)?|\d+\s*min)\s*-\s*.*$/i.test(line) ? index : -1
+      durationStaffPattern.test(line) ||
+        (/^(?:(?:\d+\s*h)(?:\s*\d+\s*min)?|\d+\s*min)$/i.test(line) && lines[index + 1] === "·")
+        ? index : -1
     ))
     .filter(index => index >= 0);
   const durationStaffLines = durationStaffIndexes.map(index => lines[index]);
@@ -535,8 +538,8 @@ function parseDashAppointmentDetail({ text, url = "", clientHint = "", clientUrl
     total + Number(parseDashDurationMinutes(line) || 0)
   ), 0) || null;
   const staffNames = durationStaffIndexes.map(index => {
-    const inline = lines[index].match(/-\s*(.+)$/)?.[1]?.trim() || "";
-    return inline || String(lines[index + 1] || "").trim();
+    const inline = lines[index].match(durationStaffPattern)?.[3]?.trim() || "";
+    return inline || String(lines[index + (lines[index + 1] === "·" ? 2 : 1)] || "").trim();
   }).filter(Boolean);
   const staffName = staffNames[0] || "";
   const serviceNames = timeIndexes.map(index => (
