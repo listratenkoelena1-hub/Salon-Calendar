@@ -25,6 +25,7 @@ const {
   isTerminalIncomingStatus,
   isTerminalReceiptForDashBooking,
   makeWeeklyOccurrence,
+  processDashMonitorAlerts,
   resolveStableDashLink,
   weekdayForDateKey,
   weeklyRuleActiveOnDate
@@ -412,6 +413,62 @@ test("monitor-only draft uses the assigned technician procedure duration", () =>
   assert.equal(staffDraft.duration, 9);
   assert.equal(staffDraft.dashOriginalDuration, 4);
   assert.equal(buildDashMonitorDetail(detail, { id: "anyone" }).duration, 4);
+});
+
+test("Dash monitor processes a new event and appends a nearby online match", async () => {
+  const date = addDateKeyDays(dateKeyInTimeZone(), 1);
+  const writes = [];
+  let commits = 0;
+  const appointment = {
+    source: "online_booking",
+    client: "Jamie Example",
+    date,
+    start: 11,
+    note: "Manicure"
+  };
+  const db = {
+    collection(name) {
+      const query = {
+        orderBy: () => query,
+        limit: () => query,
+        where: () => query,
+        get: async () => ({
+          docs: name === "appointments" ? [{ id: "online-1", data: () => appointment }] : []
+        }),
+        doc: id => ({ name, id, get: async () => ({ exists: false }) })
+      };
+      return query;
+    },
+    batch: () => ({
+      set: (ref, data) => writes.push({ ref, data }),
+      commit: async () => { commits += 1; }
+    })
+  };
+  const report = await processDashMonitorAlerts({
+    db,
+    FieldValue: { serverTimestamp: () => "SERVER_TIME" },
+    Timestamp: { fromDate: date => ({ millis: date.getTime() }) },
+    mappings: [],
+    client: {
+      readDashEvents: async () => [{
+        notificationKey: "new-1",
+        kind: "created",
+        detail: {
+          dashBookingId: "dash-123",
+          client: "Jamie Example",
+          staffName: "Anyone",
+          date,
+          start: 12,
+          service: "Manicure"
+        }
+      }]
+    }
+  });
+  assert.equal(report.alerted, 1);
+  assert.equal(commits, 1);
+  const message = writes.find(({ ref }) => ref.name === "staffMessages");
+  assert.match(message.data.body, /POSSIBLE DUPLICATE BOOKING/);
+  assert.match(message.data.body, /through Online Booking/);
 });
 
 test("Dash monitor messages append the approved possible duplicate warning", () => {

@@ -780,9 +780,14 @@ async function runDashAuditWithBrowser({
   if (!String(email || "").trim() || !String(password || "")) {
     throw new Error("Dash Booking protected sign-in values are not configured.");
   }
-  const browser = await launchDashBrowser({ executablePath });
+  let browser;
+  let stage = "browser_start";
   try {
+    browser = await launchDashBrowser({ executablePath });
+    stage = "sign_in";
     const page = await createAuthenticatedDashPage(browser, { email, password });
+    console.info("Dash Booking sign-in verified");
+    stage = "read_notifications";
     const client = createDashBrowserClient(page, { dryRun: true });
     return runDashAudit({
       db,
@@ -1818,31 +1823,10 @@ async function processDashIncoming({ db, FieldValue, Timestamp, client, mappings
     if (notificationKey) knownNotificationKeys.add(notificationKey);
   });
   const items = await client.readDashEvents({ knownNotificationKeys, limit: 50 });
-  const duplicateDateRange = getDuplicateBookingDateRange(
-    items.map(item => item?.detail?.date)
-  );
-  const [staffSnap, duplicateAppointmentSnap] = await Promise.all([
-    db.collection("staff").get(),
-    duplicateDateRange
-      ? db.collection("appointments")
-          .where("date", ">=", duplicateDateRange.startDate)
-          .where("date", "<=", duplicateDateRange.endDate)
-          .get()
-      : Promise.resolve({ docs: [] })
-  ]);
+  const staffSnap = await db.collection("staff").get();
   const staffRecords = [
     { id: ANYONE_ID, name: "Anyone", active: true },
     ...staffSnap.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
-  ];
-  const duplicateBookingCandidates = [
-    ...duplicateAppointmentSnap.docs.map(docSnap => appointmentToDuplicateCandidate({
-      id: docSnap.id,
-      ...docSnap.data()
-    })),
-    ...receiptSnap.docs.map(docSnap => dashReceiptToDuplicateCandidate({
-      id: docSnap.id,
-      ...docSnap.data()
-    }))
   ];
   const report = {
     scanned: items.length,
@@ -1892,10 +1876,31 @@ async function processDashMonitorAlerts({ db, FieldValue, Timestamp, client, map
     if (notificationKey) knownNotificationKeys.add(notificationKey);
   });
   const items = await client.readDashEvents({ knownNotificationKeys, limit: 50 });
-  const staffSnap = await db.collection("staff").get();
+  const duplicateDateRange = getDuplicateBookingDateRange(
+    items.map(item => item?.detail?.date)
+  );
+  const [staffSnap, duplicateAppointmentSnap] = await Promise.all([
+    db.collection("staff").get(),
+    duplicateDateRange
+      ? db.collection("appointments")
+          .where("date", ">=", duplicateDateRange.startDate)
+          .where("date", "<=", duplicateDateRange.endDate)
+          .get()
+      : Promise.resolve({ docs: [] })
+  ]);
   const staffRecords = [
     { id: ANYONE_ID, name: "Anyone", active: true },
     ...staffSnap.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
+  ];
+  const duplicateBookingCandidates = [
+    ...duplicateAppointmentSnap.docs.map(docSnap => appointmentToDuplicateCandidate({
+      ...docSnap.data(),
+      id: docSnap.id
+    })),
+    ...receiptSnap.docs.map(docSnap => dashReceiptToDuplicateCandidate({
+      ...docSnap.data(),
+      id: docSnap.id
+    }))
   ];
   const report = { scanned: items.length, alerted: 0, ignored: 0, parseError: 0 };
 
@@ -2383,6 +2388,7 @@ async function runDashSyncCycle({
       : { disabled: true };
     let incomingCalendar = { disabled: true };
     if (config.inboundEnabled && config.monitorOnly && config.inboundBaselineComplete) {
+      stage = "read_calendar";
       const today = dateKeyInTimeZone();
       const scanDays = clampInteger(calendarMonitorHorizonDays, 1, config.horizonDays, 1);
       const offset = scanDays > 1
@@ -2399,6 +2405,7 @@ async function runDashSyncCycle({
       });
     }
     const incoming = { notifications: incomingNotifications, calendar: incomingCalendar };
+    stage = "queue";
     const queue = config.monitorOnly
       ? { disabled: true, reason: "monitor_only" }
       : await processDashQueue({
@@ -2410,16 +2417,26 @@ async function runDashSyncCycle({
         });
     const report = { status: "completed", queue, incoming, browserStarted: true, config };
     await runRef.set({ ...report, finishedAt: FieldValue.serverTimestamp() }, { merge: true });
+    console.info("Dash Booking sync completed", {
+      inboundEnabled: config.inboundEnabled,
+      monitorOnly: config.monitorOnly,
+      notificationsScanned: incomingNotifications.scanned ?? null,
+      notificationsAlerted: incomingNotifications.alerted ?? null,
+      calendarScanned: incomingCalendar.scanned ?? null,
+      calendarAlerted: incomingCalendar.alerted ?? null
+    });
     return report;
   } catch (error) {
+    console.warn("Dash Booking sync failed", { stage });
     await runRef.set({
       status: "failed",
+      stage,
       error: sanitizeError(error),
       finishedAt: FieldValue.serverTimestamp()
     }, { merge: true });
     throw error;
   } finally {
-    await browser.close();
+    if (browser) await browser.close();
   }
 }
 
