@@ -780,14 +780,9 @@ async function runDashAuditWithBrowser({
   if (!String(email || "").trim() || !String(password || "")) {
     throw new Error("Dash Booking protected sign-in values are not configured.");
   }
-  let browser;
-  let stage = "browser_start";
+  const browser = await launchDashBrowser({ executablePath });
   try {
-    browser = await launchDashBrowser({ executablePath });
-    stage = "sign_in";
     const page = await createAuthenticatedDashPage(browser, { email, password });
-    console.info("Dash Booking sign-in verified");
-    stage = "read_notifications";
     const client = createDashBrowserClient(page, { dryRun: true });
     return runDashAudit({
       db,
@@ -2374,9 +2369,14 @@ async function runDashSyncCycle({
     }, { merge: true });
     throw error;
   }
-  const browser = await launchDashBrowser({ executablePath });
+  let browser;
+  let stage = "browser_start";
   try {
+    browser = await launchDashBrowser({ executablePath });
+    stage = "sign_in";
     const page = await createAuthenticatedDashPage(browser, { email, password });
+    console.info("Dash Booking sign-in verified");
+    stage = "read_notifications";
     const client = createDashBrowserClient(page, { dryRun: config.monitorOnly || !config.writeEnabled });
     const mappings = await loadDashMappings(db);
     const incomingNotifications = config.inboundEnabled
