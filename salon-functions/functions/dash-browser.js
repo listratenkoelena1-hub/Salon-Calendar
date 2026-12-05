@@ -1059,6 +1059,88 @@ async function readDashCalendarRange(page, { startDate, endDate } = {}) {
   return { startDate, endDate, appointments, blocks, days };
 }
 
+// The new calendar clears a date supplied on initial navigation. Select the
+// day through its calendar picker and verify it before reading booking IDs.
+async function selectDashMonitorDate(page, date) {
+  const calendarButton = 'main button:has([aria-label="calendar"])';
+  const picker = ".ant-picker-dropdown:not(.ant-picker-dropdown-hidden)";
+  const cells = `${picker} td[title]`;
+  const targetCell = `${cells}[title="${date}"]`;
+  await page.waitForSelector(calendarButton, { visible: true, timeout: DEFAULT_TIMEOUT_MS });
+  await page.click(calendarButton);
+  let selected = false;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await page.waitForSelector(cells, { visible: true, timeout: DEFAULT_TIMEOUT_MS });
+    const dates = await page.$$eval(cells, elements => elements
+      .filter(el => el.getBoundingClientRect().width > 0 && /^\d{4}-\d{2}-\d{2}$/.test(el.title))
+      .map(el => el.title).sort());
+    if (dates.includes(date)) {
+      await page.click(targetCell);
+      selected = true;
+      break;
+    }
+    if (!dates.length) throw new Error("Dash date picker did not expose its date cells.");
+    const direction = date < dates[0] ? "Previous" : "Next";
+    await page.click(`${picker} button[title^="${direction} month"]`);
+    await page.waitForFunction((selector, previous) =>
+      !Array.from(document.querySelectorAll(selector)).some(el => el.title === previous),
+    { timeout: DEFAULT_TIMEOUT_MS }, cells, dates[0]);
+  }
+  if (!selected) throw new Error("Dash date picker could not reach the requested date.");
+  await page.waitForFunction(expected => (
+    location.pathname === "/appointments" &&
+    new URL(location.href).searchParams.get("date") === expected &&
+    !document.querySelector(".ant-picker-dropdown:not(.ant-picker-dropdown-hidden)")
+  ), { timeout: DEFAULT_TIMEOUT_MS }, date);
+}
+
+function getDashMonitorBookingIds(cardIds) {
+  return [...new Set(cardIds.map(value =>
+    /^([a-f\d]{24})(?:_\d+)?$/i.exec(String(value || ""))?.[1]
+  ).filter(Boolean))];
+}
+
+async function readDashMonitorCalendarRange(page, { startDate, endDate } = {}) {
+  const appointments = [];
+  const days = [];
+  const seen = new Set();
+  for (let date = startDate, guard = 0; date && endDate && date <= endDate && guard < 62;
+    date = addDateDays(date, 1), guard += 1) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Invalid Dash monitor date.");
+    await navigateDashPage(page, DASH_APPOINTMENTS_URL);
+    let cardIds;
+    try {
+      await selectDashMonitorDate(page, date);
+      await page.waitForSelector(".dash-cal-scroll [data-staff-_id]", { timeout: DEFAULT_TIMEOUT_MS });
+      await page.waitForFunction(() =>
+        !Array.from(document.querySelectorAll("main .ant-spin-spinning")).some(el =>
+          el.getBoundingClientRect().height > 0
+        ), { timeout: DEFAULT_TIMEOUT_MS });
+      cardIds = await page.$$eval(".dash-cal-scroll [data-appt-_id]", elements =>
+        elements.map(el => el.getAttribute("data-appt-_id")));
+    } catch (error) {
+      await throwDashPageStateError(page, "monitor-calendar-grid", error);
+    }
+    const bookingIds = getDashMonitorBookingIds(cardIds);
+    if (cardIds.length && !bookingIds.length) throw new Error("Dash booking card IDs were not recognized.");
+    const before = appointments.length;
+    for (const bookingId of bookingIds) {
+      if (seen.has(bookingId)) continue;
+      let detail;
+      try {
+        detail = await readDashAppointmentById(page, bookingId);
+      } catch (error) {
+        await throwDashPageStateError(page, "monitor-calendar-detail", error);
+      }
+      if (detail?.dashBookingId !== bookingId || detail?.date !== date) continue;
+      seen.add(bookingId);
+      appointments.push(detail);
+    }
+    days.push({ date, appointments: appointments.length - before, cards: cardIds.length });
+  }
+  return { startDate, endDate, appointments, blocks: [], days };
+}
+
 function createDashBrowserClient(page, options = {}) {
   const dryRun = options.dryRun === true;
   return {
@@ -1067,6 +1149,7 @@ function createDashBrowserClient(page, options = {}) {
     deleteBlock: link => deleteBlock(page, link, { dryRun }),
     readNewDashAppointments: input => readNewDashAppointments(page, input),
     readDashEvents: input => readNewDashAppointments(page, input),
+    readMonitorCalendarRange: input => readDashMonitorCalendarRange(page, input),
     readCalendarRange: input => readDashCalendarRange(page, input)
   };
 }
@@ -1090,6 +1173,7 @@ module.exports = {
   findDashCalendarConflicts,
   getSafeDashPageState,
   getDashBlockIdFromUrl,
+  getDashMonitorBookingIds,
   getDashStaffIdFromUrl,
   getStaticNotificationTime,
   isRetryableNavigationError,

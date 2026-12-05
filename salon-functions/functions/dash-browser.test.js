@@ -13,6 +13,7 @@ const {
   dashNavigationReached,
   formatSafeDashPageState,
   getDashBlockIdFromUrl,
+  getDashMonitorBookingIds,
   getDashStaffIdFromUrl,
   getStaticNotificationTime,
   isRetryableNavigationError,
@@ -43,6 +44,14 @@ test("builds the visible Dash Block Time routes with encoded values", () => {
   const calendarUrl = new URL(buildAppointmentsDateUrl(block.date));
   assert.equal(calendarUrl.pathname, "/appointments");
   assert.equal(calendarUrl.searchParams.get("date"), block.date);
+});
+
+test("new calendar groups service segments under the same stable booking ID", () => {
+  const first = "0123456789abcdef01234567";
+  const second = "89abcdef0123456789abcdef";
+  assert.deepEqual(getDashMonitorBookingIds([
+    `${first}_0`, `${first}_1`, second, "block-1", "", null
+  ]), [first, second]);
 });
 
 test("formats Dash select labels and stable notification clock text", () => {

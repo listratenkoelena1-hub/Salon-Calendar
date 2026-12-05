@@ -2064,7 +2064,7 @@ async function processDashCalendarMonitorAlerts({
   const range = getReconciliationRange(startDate, horizonDays);
   const duplicateDateRange = getDuplicateBookingDateRange([range.startDate, range.endDate]);
   const [observed, staffSnap, appointmentSnap, receiptSnap] = await Promise.all([
-    client.readCalendarRange({ startDate: range.startDate, endDate: range.endDate }),
+    client.readMonitorCalendarRange({ startDate: range.startDate, endDate: range.endDate }),
     db.collection("staff").get(),
     db.collection("appointments")
       .where("date", ">=", duplicateDateRange.startDate)
@@ -2387,6 +2387,11 @@ async function runDashSyncCycle({
         : await initializeDashIncomingBaseline({ db, FieldValue, client })
       : { disabled: true };
     let incomingCalendar = { disabled: true };
+    console.info("Dash Booking notification pass completed", {
+      scanned: incomingNotifications.scanned ?? null,
+      alerted: incomingNotifications.alerted ?? null,
+      parseError: incomingNotifications.parseError ?? null
+    });
     if (config.inboundEnabled && config.monitorOnly && config.inboundBaselineComplete) {
       stage = "read_calendar";
       const today = dateKeyInTimeZone();
