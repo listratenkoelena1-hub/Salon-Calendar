@@ -6595,7 +6595,9 @@ function buildStaffOptions(list, { markInactive = false } = {}) {
   }).join('');
 }
 
-const MANAGER_ASSISTANT_ASSET_VERSION = 'buddha-focused-v1';
+const MANAGER_ASSISTANT_ASSET_VERSION = 'buddha-focused-v2';
+const recordManagerAssistantUsage = httpsCallable(functions, 'recordManagerAssistantUsage');
+let managerAssistantUsageEndsAt = Infinity;
 const MANAGER_ASSISTANT_ROTATION_LOCAL_KEY = 'managerAssistantAnyoneNextStaffId';
 const MANAGER_ASSISTANT_ROTATION_COLLECTION = 'managerAssistantState';
 const MANAGER_ASSISTANT_ROTATION_DOCUMENT = 'anyoneRotation';
@@ -6611,7 +6613,14 @@ async function ensureManagerAssistant() {
     .then(module => {
       if (currentUserRole !== 'manager') return null;
       managerAssistantModule = module;
-      managerAssistant = module.createManagerAssistant();
+      managerAssistant = module.createManagerAssistant({
+        onUsage: event => {
+          if (currentUserRole !== 'manager' || Date.now() >= managerAssistantUsageEndsAt) return;
+          void recordManagerAssistantUsage(event).then(({ data }) => {
+            managerAssistantUsageEndsAt = data?.active ? data.endsAt : 0;
+          }).catch(() => { /* Do not interrupt the assistant. */ });
+        }
+      });
       return managerAssistant;
     })
     .catch(error => {
@@ -6669,6 +6678,7 @@ function scheduleManagerAssistantWelcome(delay = 1400, { force = false } = {}) {
         autoHideMs: 0,
         payload: {
           title: "Hello, I'm here to help.",
+          usageKind: 'intro',
           intro: "I'll check appointment duration, assign Anyone bookings in order, remind you about unconfirmed online bookings, and remind you to check Dash Booking. And this is just the beginning — over time, I'll be able to help with even more.",
           preferenceLabel: "Don't show this again"
         },
@@ -6678,7 +6688,7 @@ function scheduleManagerAssistantWelcome(delay = 1400, { force = false } = {}) {
     }
 
     assistant.playWelcome({
-      payload: { title: 'Bình an 🌿' }
+      payload: { title: 'Bình an 🌿', usageKind: 'welcome' }
     });
   }, Math.max(0, Number(delay) || 0));
 }
@@ -6953,7 +6963,10 @@ function showManagerAssistantAppointmentResult(result) {
     managerAssistant?.dismissTip({ celebrate: false });
     return;
   }
-  managerAssistant?.showPrompt(result.payload, {
+  const usageKind = result.kind === 'duration'
+    ? (result.payload.actions?.some(action => action.id === 'choose-another-time') ? 'duration-no-fit' : 'duration-fit')
+    : result.kind;
+  managerAssistant?.showPrompt({ ...result.payload, usageKind }, {
     context: 'prompt',
     onAction: handleManagerAssistantAppointmentAction,
     onDismiss: () => { session.currentResult = null; }
@@ -7090,7 +7103,8 @@ function showManagerAssistantOnlineRequestReminder(requests) {
     title: requests.length === 1
       ? 'An online booking request is waiting.'
       : `${requests.length} online booking requests are waiting.`,
-    links
+    links,
+    usageKind: 'online-pending'
   }, {
     context: 'background',
     onAction: handleManagerAssistantBackgroundAction,
@@ -7119,6 +7133,7 @@ function isManagerAssistantDashChecked(key) {
 function showManagerAssistantDashReminder(dashKey) {
   managerAssistant?.showPrompt({
     title: 'Do we have any new online bookings in Dash Booking?',
+    usageKind: 'dash-reminder',
     actions: [
       { id: `dash-checked:${dashKey}`, label: 'Checked' },
       { id: 'dash-remind-later', label: 'Remind me later', emphasis: 'secondary' }
@@ -17593,7 +17608,7 @@ window.addEventListener('DOMContentLoaded', () => {
 </button>
 <div id="toastContainer"></div>
 <script>
-const CALENDAR_APP_VERSION = '2026-12-05.3';
+const CALENDAR_APP_VERSION = '2026-12-05.4';
 let calendarServiceWorkerRegistration = null;
 let calendarUpdateReloadRequested = false;
 let calendarAvailableVersion = '';

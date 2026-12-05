@@ -1136,6 +1136,37 @@ async function requireManagerActor(request) {
   return actor;
 }
 
+exports.recordManagerAssistantUsage = onCall({ region: "us-central1", maxInstances: 2 }, async request => {
+  await requireManagerActor(request);
+  const { kind, event, firstResponse } = request.data || {};
+  const kinds = ["character", "intro", "welcome", "duration-fit", "duration-no-fit",
+    "anyone-assignment", "anyone-no-fit", "online-pending", "dash-reminder", "other-prompt"];
+  const actions = ["shown", "close", "character-close", "leave-current", "assign-anyone",
+    "set-duration", "choose-another-time", "open-online-request", "dash-checked",
+    "dash-remind-later", "preference-on", "preference-off", "other-action"];
+  if (!kinds.includes(kind) || (kind === "character" ? event !== "click" : !actions.includes(event))) {
+    throw new HttpsError("invalid-argument", "Unknown assistant usage category.");
+  }
+  const now = Date.now();
+  const ref = db.collection("dashSyncConfig").doc("assistantUsageWeek20261205");
+  return db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    const startsAt = snap.data()?.startsAt?.toMillis() ?? now;
+    const endsAt = startsAt + 7 * 24 * 60 * 60 * 1000;
+    if (now >= endsAt) return { active: false };
+    const counters = { [event]: FieldValue.increment(1) };
+    if (kind !== "character" && event !== "shown" && firstResponse === true) {
+      counters.responded = FieldValue.increment(1);
+    }
+    tx.set(ref, {
+      startsAt: Timestamp.fromMillis(startsAt),
+      endsAt: Timestamp.fromMillis(endsAt),
+      totals: { [kind]: counters }
+    }, { merge: true });
+    return { active: true, endsAt };
+  });
+});
+
 function getStaffChatTranslationCacheRef(messageId) {
   return db.collection("dashSyncConfig")
     .doc("runtime")

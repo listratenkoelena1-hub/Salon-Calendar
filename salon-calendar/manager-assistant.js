@@ -99,7 +99,7 @@ function makeAvailabilityGroup(label, items, modifier = '') {
   return group;
 }
 
-export function createManagerAssistant({ host = document.body, contained = false } = {}) {
+export function createManagerAssistant({ host = document.body, contained = false, onUsage = null } = {}) {
   ensureStylesheet();
 
   document.getElementById(ROOT_ID)?.remove();
@@ -187,6 +187,17 @@ export function createManagerAssistant({ host = document.body, contained = false
   let welcomeOptions = null;
   let activeActionHandler = null;
   let activeDismissHandler = null;
+  let usagePromptKind = null;
+  let usageResponded = false;
+  function recordUsage(kind, event, firstResponse = false) {
+    try { onUsage?.({ kind, event, firstResponse }); }
+    catch (_) { /* Measurement must never affect the assistant. */ }
+  }
+  function recordPromptResponse(event) {
+    if (!usagePromptKind) return;
+    recordUsage(usagePromptKind, event, !usageResponded);
+    usageResponded = true;
+  }
 
   function later(callback, delay) {
     const timer = window.setTimeout(() => {
@@ -317,6 +328,7 @@ export function createManagerAssistant({ host = document.body, contained = false
   }
 
   function hideBubble() {
+    usagePromptKind = null;
     root.classList.remove('is-bubble-visible');
     bubble.setAttribute('aria-hidden', 'true');
     setBubbleContext(null);
@@ -402,6 +414,9 @@ export function createManagerAssistant({ host = document.body, contained = false
     setBubbleContext(activeContext);
     root.classList.add('is-bubble-visible');
     bubble.setAttribute('aria-hidden', 'false');
+    usagePromptKind = payload?.usageKind || 'other-prompt';
+    usageResponded = false;
+    recordUsage(usagePromptKind, 'shown');
     scheduleModalBubblePosition();
 
     if (autoHideMs > 0) {
@@ -722,7 +737,9 @@ export function createManagerAssistant({ host = document.body, contained = false
   syncModalMode();
 
   characterButton.addEventListener('click', () => {
+    recordUsage('character', 'click');
     if (root.classList.contains('is-bubble-visible')) {
+      recordPromptResponse('character-close');
       activeDismissHandler?.();
       dismissTip();
       return;
@@ -735,14 +752,24 @@ export function createManagerAssistant({ host = document.body, contained = false
     if (!actionButton || actionButton.disabled) return;
     event.preventDefault();
     event.stopPropagation();
+    const actionId = String(actionButton.dataset.assistantAction || '').split(':', 1)[0];
+    recordPromptResponse([
+      'leave-current', 'assign-anyone', 'set-duration', 'choose-another-time',
+      'open-online-request', 'dash-checked', 'dash-remind-later'
+    ].includes(actionId) ? actionId : 'other-action');
     activeActionHandler?.(actionButton.dataset.assistantAction, actionButton);
   });
 
   closeButton.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
+    recordPromptResponse('close');
     activeDismissHandler?.();
     dismissTip();
+  });
+
+  preferenceInput.addEventListener('change', () => {
+    recordPromptResponse(preferenceInput.checked ? 'preference-on' : 'preference-off');
   });
 
   return {

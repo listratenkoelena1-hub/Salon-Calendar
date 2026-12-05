@@ -6,6 +6,18 @@ const path = require('node:path');
 const calendarDir = path.resolve(__dirname, '..', '..', 'salon-calendar');
 const html = fs.readFileSync(path.join(calendarDir, 'index.html'), 'utf8');
 const assistant = fs.readFileSync(path.join(calendarDir, 'manager-assistant.js'), 'utf8');
+const server = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
+
+test('Buddha counts rendered prompts and only the first response once, without sending action IDs with parameters', () => {
+  assert.match(assistant, /recordUsage\(usagePromptKind, 'shown'\)/);
+  assert.match(assistant, /recordUsage\(usagePromptKind, event, !usageResponded\);\s*usageResponded = true/);
+  assert.match(assistant, /dataset\.assistantAction \|\| ''\)\.split\(':', 1\)/);
+  const endpoint = server.split('exports.recordManagerAssistantUsage =')[1].split('function getStaffChatTranslationCacheRef')[0];
+  assert.match(endpoint, /await requireManagerActor\(request\)/);
+  assert.match(endpoint, /now >= endsAt/);
+  assert.match(endpoint, /7 \* 24 \* 60 \* 60 \* 1000/);
+  assert.doesNotMatch(endpoint, /request\.auth|clientName|appointmentId|phone|email/);
+});
 
 test('focused Buddha integration is manager-only and contains the approved introduction', () => {
   assert.match(html, /if \(currentUserRole !== 'manager'\) return null;/);
