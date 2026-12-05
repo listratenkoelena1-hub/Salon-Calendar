@@ -784,9 +784,10 @@ async function readDashAppointmentById(page, dashBookingId) {
   return parseDashAppointmentPage(page);
 }
 
-async function readNewDashAppointments(page, { knownNotificationKeys = new Set(), limit = 20 } = {}) {
+async function readNewDashAppointments(page, { knownNotificationKeys = new Set(), limit = 20, minDate = "" } = {}) {
   const summaries = await readNotificationSummaries(page, limit);
-  const candidates = buildNotificationCandidates(summaries);
+  const candidates = buildNotificationCandidates(summaries)
+    .filter(candidate => !minDate || candidate.parsed.date >= minDate);
   // Dash does not expose a notification id in the DOM. Identical bookings can
   // therefore share the same visible fingerprint. If one occurrence in such a
   // group is new, reopen the whole (normally one-item) group and let the stable
@@ -1108,7 +1109,7 @@ function getDashMonitorBookingIds(cardIds) {
   ).filter(Boolean))];
 }
 
-async function readDashMonitorCalendarRange(page, { startDate, endDate } = {}) {
+async function readDashMonitorCalendarRange(page, { startDate, endDate, skipKnownBookingIds } = {}) {
   const appointments = [];
   const days = [];
   const seen = new Set();
@@ -1131,9 +1132,10 @@ async function readDashMonitorCalendarRange(page, { startDate, endDate } = {}) {
     }
     const bookingIds = getDashMonitorBookingIds(cardIds);
     if (cardIds.length && !bookingIds.length) throw new Error("Dash booking card IDs were not recognized.");
+    const known = new Set(skipKnownBookingIds && bookingIds.length ? await skipKnownBookingIds(bookingIds) : []);
     const before = appointments.length;
     for (const bookingId of bookingIds) {
-      if (seen.has(bookingId)) continue;
+      if (seen.has(bookingId) || known.has(bookingId)) continue;
       let detail;
       try {
         detail = await readDashAppointmentById(page, bookingId);

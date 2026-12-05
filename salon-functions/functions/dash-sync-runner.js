@@ -1921,6 +1921,7 @@ async function processDashIncoming({ db, FieldValue, Timestamp, client, mappings
 }
 
 async function processDashMonitorAlerts({ db, FieldValue, Timestamp, client, mappings }) {
+  const today = dateKeyInTimeZone();
   const receiptSnap = await db.collection(DASH_RECEIPT_COLLECTION)
     .orderBy("processedAt", "desc")
     .limit(300)
@@ -1933,7 +1934,8 @@ async function processDashMonitorAlerts({ db, FieldValue, Timestamp, client, map
     const notificationKey = String(data.notificationKey || "");
     if (notificationKey) knownNotificationKeys.add(notificationKey);
   });
-  const items = await client.readDashEvents({ knownNotificationKeys, limit: 50 });
+  const items = (await client.readDashEvents({ knownNotificationKeys, limit: 50, minDate: today }))
+    .filter(item => !item?.detail?.date || item.detail.date >= today);
   const duplicateDateRange = getDuplicateBookingDateRange(
     items.map(item => item?.detail?.date)
   );
@@ -1941,7 +1943,7 @@ async function processDashMonitorAlerts({ db, FieldValue, Timestamp, client, map
     db.collection("staff").get(),
     duplicateDateRange
       ? db.collection("appointments")
-          .where("date", ">=", duplicateDateRange.startDate)
+          .where("date", ">=", duplicateDateRange.startDate < today ? today : duplicateDateRange.startDate)
           .where("date", "<=", duplicateDateRange.endDate)
           .get()
       : Promise.resolve({ docs: [] })
@@ -1955,7 +1957,7 @@ async function processDashMonitorAlerts({ db, FieldValue, Timestamp, client, map
       ...docSnap.data(),
       id: docSnap.id
     })),
-    ...receiptSnap.docs.map(docSnap => dashReceiptToDuplicateCandidate({
+    ...receiptSnap.docs.filter(docSnap => docSnap.data()?.detail?.date >= today).map(docSnap => dashReceiptToDuplicateCandidate({
       ...docSnap.data(),
       id: docSnap.id
     }))
@@ -2158,17 +2160,27 @@ async function processDashCalendarMonitorAlerts({
   startDate = dateKeyInTimeZone(),
   horizonDays = 1
 }) {
-  const range = getReconciliationRange(startDate, horizonDays);
+  const today = dateKeyInTimeZone();
+  const range = getReconciliationRange(startDate < today ? today : startDate, horizonDays);
   const duplicateDateRange = getDuplicateBookingDateRange([range.startDate, range.endDate]);
+  const minDate = duplicateDateRange.startDate < today ? today : duplicateDateRange.startDate;
   const [observed, staffSnap, appointmentSnap, receiptSnap] = await Promise.all([
-    client.readMonitorCalendarRange({ startDate: range.startDate, endDate: range.endDate }),
+    client.readMonitorCalendarRange({
+      startDate: range.startDate,
+      endDate: range.endDate,
+      skipKnownBookingIds: async ids => {
+        const refs = ids.map(id => db.collection(DASH_RECEIPT_COLLECTION).doc(getDashRequestDocumentId(id)));
+        const snapshots = await db.getAll(...refs);
+        return ids.filter((id, index) => isTerminalReceiptForDashBooking(snapshots[index]?.data(), id));
+      }
+    }),
     db.collection("staff").get(),
     db.collection("appointments")
-      .where("date", ">=", duplicateDateRange.startDate)
+      .where("date", ">=", minDate)
       .where("date", "<=", duplicateDateRange.endDate)
       .get(),
     db.collection(DASH_RECEIPT_COLLECTION)
-      .where("detail.date", ">=", duplicateDateRange.startDate)
+      .where("detail.date", ">=", minDate)
       .where("detail.date", "<=", duplicateDateRange.endDate)
       .limit(100)
       .get()
@@ -2362,7 +2374,8 @@ async function processDashCalendarMonitorAlerts({
 async function initializeDashIncomingBaseline({ db, FieldValue, client }) {
   const items = await client.readDashEvents({
     knownNotificationKeys: new Set(),
-    limit: 50
+    limit: 50,
+    minDate: dateKeyInTimeZone()
   });
   const batch = db.batch();
   let canonical = 0;
@@ -2555,6 +2568,7 @@ async function runDashSyncCycle({
 }
 
 async function refreshLegacyDashAlerts({ db, FieldValue, Timestamp, mappings }) {
+  const today = dateKeyInTimeZone();
   const [messages, staffSnap] = await Promise.all([
     db.collection("staffMessages").where("dashImportStatus", "==", "pending").get(),
     db.collection("staff").get()
@@ -2565,9 +2579,10 @@ async function refreshLegacyDashAlerts({ db, FieldValue, Timestamp, mappings }) 
   for (const doc of messages.docs) {
     const message = doc.data();
     if (message.dashAddAvailability || !message.dashImportReceiptId) continue;
-    if (reviewed++ >= 30) break;
     const receipt = (await db.collection(DASH_RECEIPT_COLLECTION).doc(message.dashImportReceiptId).get()).data();
     const detail = receipt?.detail;
+    if (!detail?.date || detail.date < today) continue;
+    if (reviewed++ >= 30) break;
     const staff = resolveLocalStaffForDashName(staffRecords, detail?.staffName, mappings);
     let availability = { status: "unavailable" };
     if (["canceled", "rescheduled"].includes(receipt?.status)) availability = { status: receipt.status };

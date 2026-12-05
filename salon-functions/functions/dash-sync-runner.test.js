@@ -444,8 +444,9 @@ test("monitor-only draft uses the assigned technician procedure duration", () =>
   assert.equal(buildDashMonitorDetail(detail, { id: "anyone" }).duration, 4);
 });
 
-test("Dash monitor processes a new event and appends a nearby online match", async () => {
-  const date = addDateKeyDays(dateKeyInTimeZone(), 1);
+test("Dash monitor skips past events and appends a nearby online match to a new booking", async () => {
+  const today = dateKeyInTimeZone();
+  const date = addDateKeyDays(today, 1);
   const writes = [];
   let commits = 0;
   const appointment = {
@@ -479,7 +480,13 @@ test("Dash monitor processes a new event and appends a nearby online match", asy
     Timestamp: { fromDate: date => ({ millis: date.getTime() }) },
     mappings: [],
     client: {
-      readDashEvents: async () => [{
+      readDashEvents: async ({ minDate }) => {
+        assert.equal(minDate, today);
+        return [{
+          notificationKey: "old-1",
+          kind: "canceled",
+          detail: { dashBookingId: "dash-old", date: addDateKeyDays(today, -1) }
+        }, {
         notificationKey: "new-1",
         kind: "created",
         detail: {
@@ -490,10 +497,12 @@ test("Dash monitor processes a new event and appends a nearby online match", asy
           start: 12,
           service: "Manicure"
         }
-      }]
+        }];
+      }
     }
   });
   assert.equal(report.alerted, 1);
+  assert.equal(report.scanned, 1);
   assert.equal(commits, 1);
   const message = writes.find(({ ref }) => ref.name === "staffMessages");
   assert.match(message.data.body, /POSSIBLE DUPLICATE BOOKING/);
