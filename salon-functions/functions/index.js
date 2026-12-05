@@ -2386,7 +2386,7 @@ exports.addDashMonitorAppointment = onCall(
     if (request.data?.preview === true) {
       const currentDetail = buildDashMonitorDetail(detail, resolvedStaff);
       const availability = await checkDashMonitorAvailability(db, currentDetail, resolvedStaff);
-      if (availability.status !== "available") {
+      if (!["available", "insufficient"].includes(availability.status)) {
         return { status: availability.status, message: DASH_AVAILABILITY_TEXT[availability.status] };
       }
       return {
@@ -2462,7 +2462,7 @@ exports.addDashMonitorAppointment = onCall(
       messageUpdate.dashImportedAt = FieldValue.serverTimestamp();
     } else if (result.status === "conflict") {
       messageUpdate.title = "Dash Booking — no available time";
-      messageUpdate.body = buildDashMonitorOutcomeMessage(importDetail, "conflict");
+      messageUpdate.body = buildDashMonitorOutcomeMessage(importDetail, "conflict", result.reason);
       messageUpdate.eventType = "dash_appointment_conflict";
       messageUpdate.entityType = "dashBooking";
     }

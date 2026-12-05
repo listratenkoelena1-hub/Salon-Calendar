@@ -373,7 +373,7 @@ test("monitor-only alerts are visible to all and Important only for the assigned
   assert.doesNotMatch(buildDashMonitorMessage(detail), /Added to the calendar automatically/);
 });
 
-test("only offers an add action for a complete free slot, even when a possible duplicate exists", () => {
+test("offers a draft for a free start and blocks it for off-work, busy, and exact matches", () => {
   const staff = { id: "olena", name: "Olena" };
   const detail = { date: "2026-12-05", start: 12, duration: 6, staffName: "Olena",
     client: "Test Client", service: "Manicure", dashBookingId: "dash-test" };
@@ -381,9 +381,11 @@ test("only offers an add action for a complete free slot, even when a possible d
     start: 12, duration: 3, client: "Other Client", note: "Pedicure" };
   const cases = [
     [[], [], "available", ""],
-    [[], [{ date: detail.date, staffId: staff.id, allDay: true }], "off", "Technician is off at this time."],
+    [[], [{ date: detail.date, staffId: staff.id, allDay: true }], "off", "Technician is off work at this time."],
+    [[other], [{ date: detail.date, staffId: staff.id, start: 12, end: 16 }], "off", "Technician is off work at this time."],
     [[other], [], "busy", "Technician is busy."],
-    [[{ ...other, start: 15 }], [], "insufficient", "Not enough time for this service."],
+    [[{ ...other, start: 15 }], [], "insufficient", "Possibly not enough time for the service."],
+    [[], [{ date: detail.date, staffId: staff.id, start: 15, end: 30 }], "insufficient", "Possibly not enough time for the service."],
     [[{ ...other, client: detail.client, note: detail.service }], [], "matched_existing", "Already in Calendar."]
   ];
   for (const [appointments, offWork, expected, copy] of cases) {
@@ -395,7 +397,7 @@ test("only offers an add action for a complete free slot, even when a possible d
       detail, localStaff: staff, staffRecords: [staff], availability,
       possibleDuplicateWarning: "⚠️ POSSIBLE DUPLICATE BOOKING"
     });
-    assert.equal(Boolean(message.dashImportReceiptId), expected === "available");
+    assert.equal(Boolean(message.dashImportReceiptId), ["available", "insufficient"].includes(expected));
     assert.equal(message.dashPossibleDuplicate, true);
     assert.ok(message.body.includes(copy));
   }
@@ -414,6 +416,10 @@ test("replaces a Dash monitor prompt with clear imported and conflict outcomes",
   assert.match(imported, /Tap this message to open the appointment/);
 
   const conflict = buildDashMonitorOutcomeMessage(detail, "conflict");
+  assert.match(buildDashMonitorOutcomeMessage(detail, "conflict", "off-work"),
+    /Technician is off work at this time\./);
+  assert.match(buildDashMonitorOutcomeMessage(detail, "conflict", "appointment"),
+    /Technician is busy\. Contact the client/);
   assert.match(conflict, /NO AVAILABLE TIME/);
   assert.match(conflict, /Sofia was not added to Calendar/);
   assert.match(conflict, /There is no available time in Calendar for this appointment/);

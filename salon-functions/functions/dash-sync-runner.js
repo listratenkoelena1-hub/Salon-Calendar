@@ -997,7 +997,7 @@ function buildDashMonitorMessage(detail = {}, possibleDuplicateWarning = "") {
   ].join("\n");
 }
 
-function buildDashMonitorOutcomeMessage(detail = {}, outcome = "conflict") {
+function buildDashMonitorOutcomeMessage(detail = {}, outcome = "conflict", reason = "") {
   const startMinutes = slotToMinutes(detail.start);
   const startText = Number.isFinite(startMinutes) ? minutesToTime(startMinutes) : "unknown time";
   const client = detail.client || "The client";
@@ -1028,7 +1028,9 @@ function buildDashMonitorOutcomeMessage(detail = {}, outcome = "conflict") {
     `${client} was not added to Calendar.`,
     appointmentLine,
     "",
-    "There is no available time in Calendar for this appointment. The manager needs to contact the client and offer another time."
+    (reason === "insufficient" ? "Not enough time for the selected duration." :
+      DASH_AVAILABILITY_TEXT[reason === "off-work" ? "off" : reason === "appointment" ? "busy" : reason]) ||
+      "There is no available time in Calendar for this appointment. The manager needs to contact the client and offer another time."
   ].join("\n");
 }
 
@@ -1050,9 +1052,9 @@ function buildDashMonitorDetail(detail = {}, localStaff = null) {
 
 const DASH_AVAILABILITY_TEXT = {
   matched_existing: "Already in Calendar.",
-  off: "Technician is off at this time.",
+  off: "Technician is off work at this time.",
   busy: "Technician is busy. Contact the client to offer another time or technician.",
-  insufficient: "Not enough time for this service.",
+  insufficient: "Possibly not enough time for the service.",
   canceled: "Canceled in Dash Booking.",
   rescheduled: "Rescheduled in Dash Booking.",
   unavailable: "Availability could not be verified."
@@ -1114,6 +1116,7 @@ function buildDashMonitorMessageDoc({
   const importantStaffIds = isAnyone ? activeStaffIds : assignedStaffIds;
   const entityId = getDashRequestDocumentId(detail?.dashBookingId || "unknown");
   const status = availability.status;
+  const canOpenDraft = status === "available" || status === "insufficient";
   const linked = availability.match?.appointment;
   const message = buildDashMonitorMessage(detail).replace(
     "\n\nPlease check your time availability. If you have enough time, add this appointment to Calendar.", ""
@@ -1136,8 +1139,8 @@ function buildDashMonitorMessageDoc({
     audienceStaffIds,
     importantStaffIds,
     staffDefaultPriority: "secondary",
-    dashImportReceiptId: status === "available" ? entityId : null,
-    dashImportStatus: status === "available" ? "pending" : status,
+    dashImportReceiptId: canOpenDraft ? entityId : null,
+    dashImportStatus: canOpenDraft ? "pending" : status,
     dashAddAvailability: status,
     dashPossibleDuplicate: Boolean(possibleDuplicateWarning)
   };
@@ -1694,12 +1697,19 @@ async function importDashAppointment({
       detail.date,
       localStaff.id
     );
-    const conflict = findDashRequestConflict({
-      detail: detailWithStaff,
-      appointments,
-      offWork: manualOffWork.concat(weeklyOccurrences)
-    });
-    const message = buildDashStaffMessage(detailWithStaff, { conflict });
+    const offWork = manualOffWork.concat(weeklyOccurrences);
+    const placement = classifyDashMonitorAvailability(detailWithStaff, localStaff, appointments, offWork);
+    const conflict = findDashRequestConflict({ detail: detailWithStaff, appointments, offWork });
+    const userConflictReason = {
+      off: "off-work", busy: "appointment", insufficient: "insufficient"
+    }[placement.status];
+    if (allowConflictRetry && userConflictReason) {
+      conflict.conflict = true;
+      conflict.reason = userConflictReason;
+    }
+    const message = allowConflictRetry && conflict.conflict
+      ? buildDashMonitorOutcomeMessage(detailWithStaff, "conflict", conflict.reason)
+      : buildDashStaffMessage(detailWithStaff, { conflict });
 
     if (conflict.conflict) {
       transaction.set(receiptRef, {

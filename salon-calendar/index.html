@@ -12733,9 +12733,13 @@ function renderStaffNotifications() {
     const dashConfirmAction = item.eventType === 'dash_request_created' && isPendingDashBookingRequest(linkedAppointment)
       ? `<button type="button" class="staff-notification-dash-action" data-dash-confirm-id="${escapeHtml(item.entityId)}" data-dash-notification-id="${escapeHtml(item.id)}">Confirm</button>`
       : '';
+    const dashNeedsDurationReview = item.dashAddAvailability === 'insufficient';
+    const dashDraftReceiptId = item.dashImportReceiptId ||
+      (dashNeedsDurationReview && item.dashImportStatus === 'insufficient' ? item.entityId : '');
     const dashAddAction = item.eventType === 'dash_appointment_detected' &&
-      item.dashImportReceiptId && item.dashImportStatus === 'pending' && item.dashAddAvailability === 'available'
-      ? `<button type="button" class="staff-notification-dash-action${item.dashPossibleDuplicate === true ? ' staff-notification-dash-action--caution' : ''}" data-dash-add-receipt-id="${escapeHtml(item.dashImportReceiptId)}" data-dash-notification-id="${escapeHtml(item.id)}">Add to Calendar</button>`
+      dashDraftReceiptId && (dashNeedsDurationReview ||
+        (item.dashImportStatus === 'pending' && item.dashAddAvailability === 'available'))
+      ? `<button type="button" class="staff-notification-dash-action${dashNeedsDurationReview || item.dashPossibleDuplicate === true ? ' staff-notification-dash-action--caution' : ''}" data-dash-add-receipt-id="${escapeHtml(dashDraftReceiptId)}" data-dash-notification-id="${escapeHtml(item.id)}">Add to Calendar</button>`
       : '';
     const cardActions = item.isDashPreviewDemo === true
       ? ''
@@ -12894,12 +12898,12 @@ function normalizeStaffNotificationSenderLabel(value) {
 function getStaffNotificationDisplayBody(item) {
   let rawBody = String(item?.body || item?.title || 'Message');
   const oldDashPrompt = /Please check your time availability\. If you have enough time, add this appointment to Calendar\./i;
-  if (item?.eventType === 'dash_appointment_detected' && oldDashPrompt.test(rawBody)) {
+  if (item?.eventType === 'dash_appointment_detected') {
     const status = item.dashAddAvailability || item.dashImportStatus;
     const hints = {
-      off: 'Technician is off at this time.',
+      off: 'Technician is off work at this time.',
       busy: 'Technician is busy. Contact the client to offer another time or technician.',
-      insufficient: 'Not enough time for this service.',
+      insufficient: 'Possibly not enough time for the service.',
       matched_existing: 'Already in Calendar.',
       canceled: 'Canceled in Dash Booking.',
       rescheduled: 'Rescheduled in Dash Booking.',
@@ -12907,6 +12911,8 @@ function getStaffNotificationDisplayBody(item) {
     };
     rawBody = rawBody.replace(oldDashPrompt,
       Object.hasOwn(hints, status) ? hints[status] : 'Availability could not be verified.').trim();
+    if (status === 'insufficient') rawBody = rawBody.replace(/Not enough time for this service\./i, hints.insufficient);
+    if (status === 'off') rawBody = rawBody.replace(/Technician is off at this time\.(?: Contact the client to offer another time or technician\.)?/i, hints.off);
   }
   const sender = normalizeStaffNotificationSenderLabel(item?.senderLabel);
   if (!sender) return rawBody;
@@ -17587,7 +17593,7 @@ window.addEventListener('DOMContentLoaded', () => {
 </button>
 <div id="toastContainer"></div>
 <script>
-const CALENDAR_APP_VERSION = '2026-12-05.2';
+const CALENDAR_APP_VERSION = '2026-12-05.3';
 let calendarServiceWorkerRegistration = null;
 let calendarUpdateReloadRequested = false;
 let calendarAvailableVersion = '';

@@ -35,7 +35,7 @@ test("monitor-only Dash alerts open an editable appointment draft before saving"
   assert.match(calendarHtml, /data-dash-add-receipt-id/);
   assert.match(calendarHtml, />Add to Calendar<\/button>/);
   assert.match(calendarHtml, /item\.dashAddAvailability === 'available'/);
-  assert.match(calendarHtml, /item\.dashPossibleDuplicate === true \? ' staff-notification-dash-action--caution'/);
+  assert.match(calendarHtml, /dashNeedsDurationReview \|\| item\.dashPossibleDuplicate === true \? ' staff-notification-dash-action--caution'/);
   assert.match(calendarHtml, /addDashMonitorAppointment\(\{ receiptId, preview: true \}\)/);
   assert.match(calendarHtml, /openDashAppointmentImportDraft\(result\.draft, receiptId, notificationId\)/);
   assert.match(calendarHtml, /pendingDashImportDraft/);
@@ -53,7 +53,8 @@ test("old Dash cards replace the generic instruction with a verified status or s
   const item = { eventType: "dash_appointment_detected", dashImportStatus: "pending",
     body: "Appointment\n\nPlease check your time availability. If you have enough time, add this appointment to Calendar.\n\nPossible Duplicate Booking" };
   assert.match(render(item), /Availability could not be verified\./);
-  assert.match(render({ ...item, dashAddAvailability: "off" }), /Technician is off at this time\./);
+  assert.match(render({ ...item, dashAddAvailability: "off" }), /Technician is off work at this time\./);
+  assert.match(render({ ...item, dashAddAvailability: "insufficient" }), /Possibly not enough time for the service\./);
   assert.match(render({ ...item, dashAddAvailability: "off" }), /Possible Duplicate Booking/);
   assert.doesNotMatch(render({ ...item, dashAddAvailability: "available" }), /Please check|could not be verified/);
 });
