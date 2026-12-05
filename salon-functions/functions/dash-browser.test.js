@@ -59,6 +59,7 @@ test("formats Dash select labels and stable notification clock text", () => {
   assert.equal(toTwelveHour("13:30"), "01:30 pm");
   assert.equal(toTwelveHour("20:00"), "08:00 pm");
   assert.equal(getStaticNotificationTime("13 hours ago at 08:26 pm"), "08:26 pm");
+  assert.equal(getStaticNotificationTime("Saturday, Dec 5 2026, 8:26 PM"), "08:26 pm");
 });
 
 test("separates appointments, integration blocks, and replaceable manual overlaps", () => {

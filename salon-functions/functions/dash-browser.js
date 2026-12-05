@@ -14,6 +14,7 @@ const DASH_BASE_URL = "https://www.partnersdash.com";
 const DASH_APPOINTMENTS_URL = `${DASH_BASE_URL}/appointments`;
 const DEFAULT_TIMEOUT_MS = 30000;
 const DASH_LOGIN_TIMEOUT_MS = 90000;
+const DASH_NOTIFICATION_ROWS = ".notif-drawer.ant-drawer-open .notif-item, li.notification-item-container";
 const DASH_EMAIL_SELECTORS = [
   'input[type="email"]',
   'input[name="email"]',
@@ -92,8 +93,8 @@ function getDashStaffIdFromUrl(value) {
 }
 
 function getStaticNotificationTime(value) {
-  const match = String(value || "").match(/\bat\s+(\d{1,2}:\d{2}\s*(?:am|pm))\s*$/i);
-  return match ? match[1].replace(/\s+/g, " ").toLowerCase() : "";
+  const match = String(value || "").match(/(?:\bat\s+|,\s*)(\d{1,2}:\d{2}\s*(?:am|pm))\s*$/i);
+  return match ? match[1].replace(/\s+/g, " ").toLowerCase().padStart(8, "0") : "";
 }
 
 function normalizeVisibleLabel(value) {
@@ -674,12 +675,15 @@ async function readNotificationSummaries(page, limit) {
   await page.waitForSelector('[aria-label="bell"]', { timeout: DEFAULT_TIMEOUT_MS });
   await page.click('[aria-label="bell"]');
   try {
-    await page.waitForSelector("li.notification-item-container", { timeout: 10000 });
+    await page.waitForFunction(selector =>
+      Boolean(document.querySelector(selector) ||
+        document.querySelector(".notif-drawer.ant-drawer-open .ant-empty")),
+    { timeout: 10000 }, DASH_NOTIFICATION_ROWS);
   } catch (_error) {
-    return [];
+    throw new Error("Dash notification list or explicit empty state did not load.");
   }
   for (let attempt = 0; attempt < 10; attempt += 1) {
-    const currentCount = await page.$$eval("li.notification-item-container", items => items.length);
+    const currentCount = await page.$$eval(DASH_NOTIFICATION_ROWS, items => items.length);
     if (currentCount >= limit) break;
     const clicked = await page.evaluate(() => {
       const buttons = Array.from(document.querySelectorAll("button"));
@@ -690,18 +694,22 @@ async function readNotificationSummaries(page, limit) {
     });
     if (!clicked) break;
     try {
-      await page.waitForFunction(previousCount => (
-        document.querySelectorAll("li.notification-item-container").length > previousCount
-      ), { timeout: 10000 }, currentCount);
+      await page.waitForFunction((selector, previousCount) => (
+        document.querySelectorAll(selector).length > previousCount
+      ), { timeout: 10000 }, DASH_NOTIFICATION_ROWS, currentCount);
     } catch (_error) {
       break;
     }
   }
-  return page.$$eval("li.notification-item-container", (items, maxItems) => items.slice(0, maxItems).map((item, index) => ({
+  return page.$$eval(DASH_NOTIFICATION_ROWS, (items, maxItems) => items.slice(0, maxItems).map((item, index) => ({
     index,
-    title: String(item.querySelector("h4")?.textContent || "").trim(),
-    description: String(item.querySelector(".ant-list-item-meta-description p")?.textContent || "").trim(),
-    observedLabel: String(item.querySelector(".ant-list-item-meta-description span")?.textContent || "").trim()
+    title: String(item.querySelector(".notif-item__title, h4")?.textContent || "").trim(),
+    description: String(item.querySelector(".notif-item__message, .ant-list-item-meta-description p")?.textContent || "").trim(),
+    observedLabel: String(
+      Array.from(item.querySelectorAll(".notif-item__meta [title]"))
+        .map(el => el.title || "").find(value => /\d{1,2}:\d{2}\s*(?:am|pm)$/i.test(value)) ||
+      item.querySelector(".ant-list-item-meta-description span")?.textContent || ""
+    ).trim()
   })), limit);
 }
 
@@ -801,8 +809,8 @@ async function readNewDashAppointments(page, { knownNotificationKeys = new Set()
       item.occurrence === candidate.occurrence
     ));
     if (!currentCandidate) continue;
-    const opened = await page.evaluate(index => {
-      const row = document.querySelectorAll("li.notification-item-container")[index];
+    const opened = await page.evaluate((selector, index) => {
+      const row = document.querySelectorAll(selector)[index];
       if (!(row instanceof HTMLElement)) return { opened: false, href: "" };
       const link = row.querySelector('a[href*="/appointments/view"]');
       const href = String(link?.getAttribute("href") || "").trim();
@@ -812,7 +820,7 @@ async function readNewDashAppointments(page, { knownNotificationKeys = new Set()
       // a notification row inside an animated/scrolling dropdown.
       row.click();
       return { opened: true, href: "" };
-    }, currentCandidate.summary.index);
+    }, DASH_NOTIFICATION_ROWS, currentCandidate.summary.index);
     if (!opened?.opened) continue;
     if (opened.href) {
       await navigateDashPage(page, new URL(opened.href, DASH_APPOINTMENTS_URL).toString());
