@@ -1666,6 +1666,9 @@ async function importDashAppointment({
     if (allowConflictRetry && ["canceled", "rescheduled"].includes(existingStatus)) {
       return { status: existingStatus };
     }
+    if (allowConflictRetry && existingAppointment.exists && existingStatus === "imported") {
+      return { status: "imported", appointmentId };
+    }
     if (
       (existingReceipt.exists && isTerminalIncomingStatus(existingStatus) && !canRetryConflict) ||
       existingAppointment.exists
@@ -1755,6 +1758,9 @@ async function importDashAppointment({
       return { status: "conflict", appointmentId, reason: conflict.reason };
     }
 
+    const originalAlerts = await Promise.all(["dash_monitor_", "dash_calendar_"].map(prefix =>
+      transaction.get(db.collection("staffMessages").doc(prefix + appointmentId))
+    ));
     const scheduleRef = db.collection(APPOINTMENT_SCHEDULE_COLLECTION)
       .doc(getScheduleId(detail.date, localStaff.id));
     const scheduleSnap = await transaction.get(scheduleRef);
@@ -1853,18 +1859,21 @@ async function importDashAppointment({
       canonicalReceiptId: appointmentId,
       processedAt: FieldValue.serverTimestamp()
     }, { merge: true });
-    transaction.set(staffMessageRef, buildDashMessageDoc({
-      FieldValue,
-      Timestamp,
-      message,
-      eventType: "dash_appointment_added",
-      entityType: "appointment",
-      entityId: appointmentId,
-      staffId: localStaff.id,
-      staffName: localStaff.name || detail.staffName,
-      staffRecords,
-      conflict: false
-    }));
+    for (const alert of originalAlerts) {
+      if (!alert.exists) continue;
+      transaction.update(alert.ref, {
+        title: "Dash Booking appointment added",
+        body: message,
+        eventType: "dash_appointment_added",
+        entityType: "appointment",
+        entityId: appointmentId,
+        dashImportReceiptId: null,
+        dashImportStatus: "imported",
+        dashAddAvailability: null,
+        dashImportRequestedBy: effectiveActorLabel,
+        dashImportedAt: FieldValue.serverTimestamp()
+      });
+    }
     transaction.set(activityLogRef, buildDashActivityLogDoc({
       FieldValue,
       detail: detailWithStaff,

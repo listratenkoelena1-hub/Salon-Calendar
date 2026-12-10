@@ -39,7 +39,7 @@ test("monitor-only mode cannot queue or execute outbound Dash changes", () => {
   assert.match(functionsSource, /request\.data\?\.preview === true/);
   assert.match(functionsSource, /status: "draft"/);
   assert.match(functionsSource, /sanitizeAppointmentForm\(request\.data\.appointment, actor\)/);
-  assert.match(functionsSource, /messageUpdate\.body = buildDashMonitorOutcomeMessage\(importDetail, result\.status, "", actor\.label\)/);
+  assert.match(functionsSource, /if \(result\.status === "imported"\) return result;/);
   assert.match(functionsSource, /if \(!request\.data\?\.appointment\) \{\s*throw new HttpsError\("invalid-argument", "Save the appointment draft/);
   assert.doesNotMatch(runnerSource, /processDashIncoming/);
   assert.match(runnerSource, /Dash appointment import requires a signed-in Calendar actor/);
@@ -48,6 +48,17 @@ test("monitor-only mode cannot queue or execute outbound Dash changes", () => {
   assert.match(runnerSource, /visibleToAllStaff: true/);
   assert.match(runnerSource, /dashImportReceiptId: canOpenDraft \? entityId : null/);
   assert.match(functionsSource, /\["available", "insufficient"\]\.includes\(availability\.status\)/);
+});
+
+test("saving a Dash draft updates existing alert cards in the same transaction without creating a success message", () => {
+  const importer = runnerSource.split("async function importDashAppointment(")[1]
+    .split("async function processDashMonitorAlerts(")[0];
+  assert.match(importer, /const originalAlerts = await Promise\.all\(\["dash_monitor_", "dash_calendar_"\]/);
+  const success = importer.slice(importer.indexOf("for (const alert of originalAlerts)"));
+  assert.match(success, /if \(!alert\.exists\) continue;\s*transaction\.update\(alert\.ref,/);
+  assert.match(success, /dashImportReceiptId: null/);
+  assert.match(success, /dashImportRequestedBy: effectiveActorLabel/);
+  assert.doesNotMatch(importer, /transaction\.set\(staffMessageRef,[\s\S]{0,300}eventType: "dash_appointment_added"/);
 });
 
 test("does not expose the retired in-calendar Dash audit callables", () => {

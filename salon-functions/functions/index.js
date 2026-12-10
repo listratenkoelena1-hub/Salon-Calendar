@@ -2479,17 +2479,17 @@ exports.addDashMonitorAppointment = onCall(
       requestedByKey: actor.staffId || actor.uid
     });
 
+    if (result.status === "imported") return result;
+
     const messageUpdate = {
       dashImportStatus: result.status,
       dashImportRequestedBy: actor.label,
       dashImportRequestedAt: FieldValue.serverTimestamp()
     };
-    if (["imported", "duplicate"].includes(result.status) && result.appointmentId) {
+    if (result.status === "duplicate" && result.appointmentId) {
       messageUpdate.dashImportStatus = "imported";
-      messageUpdate.title = result.status === "duplicate"
-        ? "Dash Booking appointment already in Calendar"
-        : "Dash Booking appointment added";
-      messageUpdate.body = buildDashMonitorOutcomeMessage(importDetail, result.status, "", actor.label);
+      messageUpdate.title = "Dash Booking appointment already in Calendar";
+      messageUpdate.body = buildDashMonitorOutcomeMessage(importDetail, "duplicate");
       messageUpdate.eventType = "dash_appointment_added";
       messageUpdate.entityType = "appointment";
       messageUpdate.entityId = result.appointmentId;
