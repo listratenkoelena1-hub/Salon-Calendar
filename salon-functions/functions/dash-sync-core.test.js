@@ -475,6 +475,16 @@ test("detects appointment and off-work conflicts for inbound Dash requests", () 
   assert.deepEqual(findDashRequestConflict({ detail }), { conflict: false });
 });
 
+test("Dash addition credits the person who saved, not the assigned technician", () => {
+  const message = buildDashStaffMessage({
+    client: "Sample Client", staffName: "Iryna", date: "2027-01-06",
+    start: 8, duration: 5, service: "Refill"
+  }, { addedBy: "Manager" });
+  assert.match(message, /booked with Iryna/);
+  assert.match(message, /Added to Calendar by Manager\./);
+  assert.doesNotMatch(message, /automatically/);
+});
+
 test("Dash conflicts clearly tell the manager to offer the client another time", () => {
   const message = buildDashStaffMessage({
     client: "Doris",

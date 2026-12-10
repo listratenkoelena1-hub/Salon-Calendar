@@ -671,7 +671,7 @@ function findDashRequestConflict({ detail, appointments = [], offWork = [] } = {
   return { conflict: false };
 }
 
-function buildDashStaffMessage(detail, { eventType = "dash_appointment_added", conflict = null, previous = null } = {}) {
+function buildDashStaffMessage(detail, { eventType = "dash_appointment_added", conflict = null, previous = null, addedBy = "" } = {}) {
   const startMinutes = slotToMinutes(detail.start);
   const endMinutes = startMinutes + detail.duration * SLOT_MINUTES;
   const range = `${detail.date}, ${minutesToTime(startMinutes)}-${minutesToTime(endMinutes)}`;
@@ -712,7 +712,7 @@ function buildDashStaffMessage(detail, { eventType = "dash_appointment_added", c
     lines.push("There is no available time in Calendar for this appointment. The manager needs to contact the client and offer another time.");
   } else {
     lines.push("");
-    lines.push("Added to the calendar automatically.");
+    lines.push(addedBy ? `Added to Calendar by ${addedBy}.` : "Added to Calendar.");
   }
   return lines.join("\n");
 }

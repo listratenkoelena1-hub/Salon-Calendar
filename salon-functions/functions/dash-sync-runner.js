@@ -997,7 +997,7 @@ function buildDashMonitorMessage(detail = {}, possibleDuplicateWarning = "") {
   ].join("\n");
 }
 
-function buildDashMonitorOutcomeMessage(detail = {}, outcome = "conflict", reason = "") {
+function buildDashMonitorOutcomeMessage(detail = {}, outcome = "conflict", reason = "", addedBy = "") {
   const startMinutes = slotToMinutes(detail.start);
   const startText = Number.isFinite(startMinutes) ? minutesToTime(startMinutes) : "unknown time";
   const client = detail.client || "The client";
@@ -1006,7 +1006,7 @@ function buildDashMonitorOutcomeMessage(detail = {}, outcome = "conflict", reaso
   if (outcome === "imported") {
     return [
       "DASH BOOKING APPOINTMENT ADDED",
-      `${client} was added to Calendar.`,
+      addedBy ? `Added to Calendar by ${addedBy}.` : `${client} was added to Calendar.`,
       appointmentLine,
       "",
       "Tap this message to open the appointment."
@@ -1614,9 +1614,12 @@ async function importDashAppointment({
   mappings,
   allowConflictRetry = false,
   localStaffOverride = null,
-  requestedByLabel = "DashBooking",
-  requestedByKey = "dash_booking"
+  requestedByLabel,
+  requestedByKey
 }) {
+  if (!String(requestedByLabel || "").trim() || !String(requestedByKey || "").trim()) {
+    throw new Error("Dash appointment import requires a signed-in Calendar actor.");
+  }
   const detail = item.detail;
   const notificationRef = db.collection(DASH_RECEIPT_COLLECTION).doc(item.notificationKey);
   if (!detail) {
@@ -1709,7 +1712,7 @@ async function importDashAppointment({
     }
     const message = allowConflictRetry && conflict.conflict
       ? buildDashMonitorOutcomeMessage(detailWithStaff, "conflict", conflict.reason)
-      : buildDashStaffMessage(detailWithStaff, { conflict });
+      : buildDashStaffMessage(detailWithStaff, { conflict, addedBy: requestedByLabel });
 
     if (conflict.conflict) {
       transaction.set(receiptRef, {
@@ -1875,59 +1878,6 @@ async function importDashAppointment({
     }));
     return { status: "imported", appointmentId };
   });
-}
-
-async function processDashIncoming({ db, FieldValue, Timestamp, client, mappings }) {
-  const receiptSnap = await db.collection(DASH_RECEIPT_COLLECTION)
-    .orderBy("processedAt", "desc")
-    .limit(300)
-    .get();
-  const knownNotificationKeys = new Set();
-  receiptSnap.docs.forEach(docSnap => {
-    const data = docSnap.data() || {};
-    if (!isTerminalIncomingStatus(data.status)) return;
-    knownNotificationKeys.add(docSnap.id);
-    const notificationKey = String(data.notificationKey || "");
-    if (notificationKey) knownNotificationKeys.add(notificationKey);
-  });
-  const items = await client.readDashEvents({ knownNotificationKeys, limit: 50 });
-  const staffSnap = await db.collection("staff").get();
-  const staffRecords = [
-    { id: ANYONE_ID, name: "Anyone", active: true },
-    ...staffSnap.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
-  ];
-  const report = {
-    scanned: items.length,
-    imported: 0,
-    canceled: 0,
-    rescheduled: 0,
-    conflict: 0,
-    duplicate: 0,
-    unmapped: 0,
-    parseError: 0
-  };
-  for (const item of items) {
-    const result = item.kind === "canceled"
-      ? await cancelDashAppointment({ db, FieldValue, Timestamp, item, staffRecords })
-      : item.kind === "rescheduled"
-        ? await rescheduleDashAppointment({ db, FieldValue, Timestamp, item, staffRecords, mappings })
-        : await importDashAppointment({
-            db,
-            FieldValue,
-            Timestamp,
-            item,
-            staffRecords,
-            mappings
-          });
-    if (result.status === "imported") report.imported += 1;
-    else if (result.status === "canceled") report.canceled += 1;
-    else if (result.status === "rescheduled") report.rescheduled += 1;
-    else if (result.status === "conflict") report.conflict += 1;
-    else if (result.status === "duplicate") report.duplicate += 1;
-    else if (result.status === "unmapped_staff") report.unmapped += 1;
-    else report.parseError += 1;
-  }
-  return report;
 }
 
 async function processDashMonitorAlerts({ db, FieldValue, Timestamp, client, mappings }) {
@@ -2513,9 +2463,7 @@ async function runDashSyncCycle({
     }
     const incomingNotifications = config.inboundEnabled
       ? config.inboundBaselineComplete
-        ? config.monitorOnly
-          ? await processDashMonitorAlerts({ db, FieldValue, Timestamp, client, mappings })
-          : await processDashIncoming({ db, FieldValue, Timestamp, client, mappings })
+        ? await processDashMonitorAlerts({ db, FieldValue, Timestamp, client, mappings })
         : await initializeDashIncomingBaseline({ db, FieldValue, client })
       : { disabled: true };
     let incomingCalendar = { disabled: true };
@@ -2665,7 +2613,6 @@ module.exports = {
   isTerminalIncomingStatus,
   isTerminalReceiptForDashBooking,
   makeWeeklyOccurrence,
-  processDashIncoming,
   processDashMonitorAlerts,
   processDashQueue,
   runDashAudit,

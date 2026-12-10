@@ -39,7 +39,10 @@ test("monitor-only mode cannot queue or execute outbound Dash changes", () => {
   assert.match(functionsSource, /request\.data\?\.preview === true/);
   assert.match(functionsSource, /status: "draft"/);
   assert.match(functionsSource, /sanitizeAppointmentForm\(request\.data\.appointment, actor\)/);
-  assert.match(functionsSource, /messageUpdate\.body = buildDashMonitorOutcomeMessage\(importDetail, result\.status\)/);
+  assert.match(functionsSource, /messageUpdate\.body = buildDashMonitorOutcomeMessage\(importDetail, result\.status, "", actor\.label\)/);
+  assert.match(functionsSource, /if \(!request\.data\?\.appointment\) \{\s*throw new HttpsError\("invalid-argument", "Save the appointment draft/);
+  assert.doesNotMatch(runnerSource, /processDashIncoming/);
+  assert.match(runnerSource, /Dash appointment import requires a signed-in Calendar actor/);
   assert.match(functionsSource, /messageUpdate\.eventType = "dash_appointment_added"/);
   assert.match(functionsSource, /messageUpdate\.eventType = "dash_appointment_conflict"/);
   assert.match(runnerSource, /visibleToAllStaff: true/);

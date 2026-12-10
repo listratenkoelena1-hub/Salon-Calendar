@@ -2434,6 +2434,9 @@ exports.addDashMonitorAppointment = onCall(
       };
     }
 
+    if (!request.data?.appointment) {
+      throw new HttpsError("invalid-argument", "Save the appointment draft to add it to Calendar.");
+    }
     let importDetail = detail;
     let importStaff = resolvedStaff;
     if (request.data?.appointment) {
@@ -2486,7 +2489,7 @@ exports.addDashMonitorAppointment = onCall(
       messageUpdate.title = result.status === "duplicate"
         ? "Dash Booking appointment already in Calendar"
         : "Dash Booking appointment added";
-      messageUpdate.body = buildDashMonitorOutcomeMessage(importDetail, result.status);
+      messageUpdate.body = buildDashMonitorOutcomeMessage(importDetail, result.status, "", actor.label);
       messageUpdate.eventType = "dash_appointment_added";
       messageUpdate.entityType = "appointment";
       messageUpdate.entityId = result.appointmentId;
