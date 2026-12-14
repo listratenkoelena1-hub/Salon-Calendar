@@ -4347,7 +4347,8 @@ function updateAppointmentPhotoButton(appointment, allowed) {
       !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isInteger(start)) return;
   const localStart = Date.parse(date + 'T08:00:00Z') + start * 15 * 60000;
   if (!Number.isFinite(localStart)) return;
-  const localOffset = new Intl.DateTimeFormat('en-CA', {
+  // Alberta has no seasonal clock changes from November 2026.
+  const localOffset = date >= '2026-11-01' ? 'GMT-06:00' : new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Edmonton', timeZoneName: 'longOffset'
   }).formatToParts(new Date(localStart)).find(part => part.type === 'timeZoneName')?.value;
   const offset = /^GMT([+-])(\d{2}):(\d{2})$/.exec(localOffset || '');

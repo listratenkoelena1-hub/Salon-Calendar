@@ -138,16 +138,17 @@ test("photos expire two hours after the Edmonton appointment starts, independent
   for (const status of ["request", "confirmed", "declined", "cancelled"]) {
     assert.equal(getPhotoRetentionDeadlineMs({
       date: "2027-01-15", start: 24, status, confirmedAt: Date.UTC(2026, 11, 14)
-    }), Date.UTC(2027, 0, 15, 23));
+    }), Date.UTC(2027, 0, 15, 22));
   }
 });
 
-test("photo expiry follows rescheduling and uses the seasonal Edmonton offset", () => {
-  assert.equal(getPhotoRetentionDeadlineMs({ date: "2027-03-13", start: 8 }), Date.UTC(2027, 2, 13, 19));
+test("photo expiry follows rescheduling and Alberta's year-round UTC-06", () => {
+  assert.equal(getPhotoRetentionDeadlineMs({ date: "2027-03-13", start: 8 }), Date.UTC(2027, 2, 13, 18));
   assert.equal(getPhotoRetentionDeadlineMs({ date: "2027-03-14", start: 12 }), Date.UTC(2027, 2, 14, 19));
   assert.equal(getPhotoRetentionDeadlineMs({ date: "2027-03-14", start: 24 }), Date.UTC(2027, 2, 14, 22));
   assert.equal(getPhotoRetentionDeadlineMs({ date: "2027-02-30", start: 24 }), null);
   assert.equal(getPhotoRetentionDeadlineMs({ date: "2027-03-14" }), null);
+  assert.equal(getPhotoRetentionDeadlineMs({ date: "2026-01-15", start: 24 }), Date.UTC(2026, 0, 15, 23));
 });
 
 test("hashes one-time codes and session tokens without storing either value", () => {

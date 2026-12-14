@@ -47,6 +47,8 @@ function getAppointmentStartMillis(appointment, timeZone = DEFAULT_TIME_ZONE) {
   const probe = new Date(local * 60000);
   if (probe.getUTCFullYear() !== date.year || probe.getUTCMonth() !== date.month - 1 ||
       probe.getUTCDate() !== date.day) return null;
+  // Alberta stays at UTC-06 from November 2026, including on older Node time-zone data.
+  if (timeZone === DEFAULT_TIME_ZONE && appointment.date >= "2026-11-01") return (local + 360) * 60000;
   const offset = local - toLocalMinuteIndex(getZonedDateTimeParts(probe, timeZone));
   const millis = (local + offset) * 60000;
   return toLocalMinuteIndex(getZonedDateTimeParts(new Date(millis), timeZone)) === local
