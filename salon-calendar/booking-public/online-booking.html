@@ -837,6 +837,12 @@
       text-underline-offset: 3px;
     }
 
+    .inline-action-link:disabled {
+      opacity: 0.65;
+      cursor: default;
+      text-decoration: none;
+    }
+
     .contact-field {
       display: grid;
       gap: 4px;
@@ -2225,6 +2231,10 @@
       : "";
     const APPOINTMENT_PREVIEW_ENABLED = Boolean(APPOINTMENT_PREVIEW_SCENARIO);
     const APPOINTMENT_PREVIEW_CODE = "123456";
+    const VERIFICATION_RESEND_SECONDS = 60;
+    let verificationResendDeadline = 0;
+    let verificationResendTimer = 0;
+    let verificationRequestPending = false;
 
     const infoArticles = [
       {
@@ -3210,15 +3220,26 @@
       return true;
     }
 
-    async function requestAppointmentVerificationCode({ resend = false, button } = {}) {
+    function updateVerificationResendControls() {
+      window.clearTimeout(verificationResendTimer);
+      const remaining = Math.max(0, Math.ceil((verificationResendDeadline - Date.now()) / 1000));
+      for (const [id, label] of [['sendVerificationCode', 'Send verification code'], ['sendNewCode', 'Send new code']]) {
+        const control = document.getElementById(id);
+        control.disabled = verificationRequestPending || remaining > 0;
+        control.textContent = verificationRequestPending ? 'Sending...' :
+          (remaining > 0 ? 'Send new code in ' + remaining + 's' : label);
+      }
+      if (remaining > 0) verificationResendTimer = window.setTimeout(updateVerificationResendControls, 250);
+    }
+
+    async function requestAppointmentVerificationCode({ resend = false } = {}) {
+      if (verificationRequestPending || Date.now() < verificationResendDeadline) return false;
       const error = document.getElementById('verificationSendError');
       const resendStatus = document.getElementById('newCodeStatus');
       error.classList.remove('visible');
       resendStatus.classList.remove('visible');
-      if (button) {
-        button.disabled = true;
-        button.textContent = resend ? 'Sending...' : 'Sending...';
-      }
+      verificationRequestPending = true;
+      updateVerificationResendControls();
 
       try {
         let resultData;
@@ -3243,14 +3264,19 @@
         if (!state.verificationChallengeId) throw new Error('Missing verification challenge.');
 
         const maskedPhone = String(resultData.maskedPhone || maskPhoneNumber(phoneInput.value));
-        document.getElementById('verificationCodeMessage').textContent = `We sent a six-digit code to ${maskedPhone}. Enter it below to access your appointments.`;
+        document.getElementById('verificationCodeMessage').textContent = APPOINTMENT_PREVIEW_ENABLED
+          ? `Preview only: no text message is sent. Enter ${APPOINTMENT_PREVIEW_CODE} to test appointment management.`
+          : `A six-digit code was requested for ${maskedPhone}. Enter it below when it arrives.`;
+        verificationResendDeadline = Date.now() + VERIFICATION_RESEND_SECONDS * 1000;
         verificationCodeInput.value = '';
         verificationCodeInput.setAttribute('aria-invalid', 'false');
         document.getElementById('verificationCodeError').classList.remove('visible');
         continueVerificationButton.disabled = true;
 
         if (resend) {
-          resendStatus.textContent = 'A new verification code has been sent.';
+          resendStatus.textContent = APPOINTMENT_PREVIEW_ENABLED
+            ? 'Preview code ready. No text message was sent.'
+            : 'A new verification code was requested.';
           resendStatus.classList.add('visible');
           verificationCodeInput.focus();
         } else {
@@ -3259,6 +3285,10 @@
         }
         return true;
       } catch (requestError) {
+        const retryAfter = Number(requestError?.details?.retryAfterSeconds);
+        if (requestError?.details?.reason === 'cooldown' && Number.isFinite(retryAfter) && retryAfter > 0) {
+          verificationResendDeadline = Date.now() + retryAfter * 1000;
+        }
         const message = getCallableErrorMessage(
           requestError,
           'We could not send a verification code right now. Please try again or contact salon.'
@@ -3268,10 +3298,8 @@
         target.classList.add('visible');
         return false;
       } finally {
-        if (button) {
-          button.disabled = false;
-          button.textContent = resend ? 'Send new code' : 'Send verification code';
-        }
+        verificationRequestPending = false;
+        updateVerificationResendControls();
       }
     }
 
