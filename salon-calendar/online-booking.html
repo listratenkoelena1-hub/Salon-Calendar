@@ -1834,7 +1834,7 @@
           <section class="screen" data-screen="services">
             <header>
               <h2>What would you like to do?</h2>
-              <div class="note">Choose your service from the guide or our Price List.</div>
+              <div class="note">Choose a service from our Service Guide or our Price List.</div>
             </header>
             <div class="content">
               <div class="booking-service-picker">
@@ -2307,6 +2307,7 @@
     let activeNestedChip = '';
     let activeChipSelections = [];
     const hintChoices = new Map();
+    const hiddenHintBases = new Set();
     const menuPrices = new Map();
     const maxBookingServices = 12;
     let managedServiceDetails = '';
@@ -3187,7 +3188,7 @@
       managedServiceNames = Array.isArray(appointment.selectedServices)
         ? appointment.selectedServices.slice(0, 12)
         : [];
-      managedServiceDetails = appointment.service || managedServiceNames.join(', ');
+      managedServiceDetails = appointment.serviceDetails || appointment.service || managedServiceNames.join(', ');
       dateInput.value = appointment.date || dateInput.value;
       updateDateDisplay();
       state.staff = '';
@@ -3276,7 +3277,9 @@
 
     const bookingNextButtons = Array.from(document.querySelectorAll('[data-next]'));
     bookingNextButtons[0]?.addEventListener('click', () => runUpcomingAppointmentCheck());
-    bookingNextButtons[1]?.addEventListener('click', () => go(2));
+    bookingNextButtons[1]?.addEventListener('click', () => {
+      if (getBookingServiceNames().length) go(2);
+    });
     bookingNextButtons[2]?.addEventListener('click', () => go(3));
     document.querySelectorAll('[data-back]').forEach(button => button.addEventListener('click', () => {
       if (state.rescheduleAppointmentId && state.screen === 'schedule') {
@@ -3616,6 +3619,7 @@
             if (!hintChoices.has(button.dataset.group) && getBookingServiceNames().length >= maxBookingServices) return;
             activeChipGroup = button.dataset.group;
             if (!hintChoices.has(activeChipGroup)) hintChoices.set(activeChipGroup, []);
+            else if (hiddenHintBases.has(activeChipGroup)) hiddenHintBases.delete(activeChipGroup);
             restoreHintBranch(activeChipGroup);
           } else if (button.dataset.kind === 'related') {
             if (!activeChipSelections.includes(button.dataset.chip)) activeChipSelections.push(button.dataset.chip);
@@ -3806,7 +3810,7 @@
           phone: phoneInput.value.trim(),
           serviceGroups: getSelectedServiceGroups(),
           selectedServices: getBookingServiceNames(),
-          serviceDetails: getBookingServiceDetails(false)
+          serviceDetails: getBookingServiceDetails()
         });
         if (requestId !== availabilityRequestId) return;
         availability = result.data;
@@ -3870,11 +3874,9 @@
       return chosen;
     }
 
-    function getBookingServiceDetails(withComment = true) {
+    function getBookingServiceDetails() {
       if (state.rescheduleAppointmentId) return managedServiceDetails;
-      const selected = getBookingServiceNames().join('; ');
-      const comment = withComment ? serviceText.value.trim() : '';
-      return (comment ? selected + '\nNote: ' + comment : selected).slice(0, 1200);
+      return getBookingServiceNames().join('; ').slice(0, 1200);
     }
 
     function renderSelectedServices() {
@@ -3884,9 +3886,11 @@
       } }));
       for (const [group, labels] of hintChoices) {
         const base = getChipSegmentBaseLabel(group);
-        const same = labels.length === 0 && entries.find(entry => entry.title === base);
+        const baseVisible = !hiddenHintBases.has(group);
+        const same = baseVisible && labels.length === 0 && entries.find(entry => entry.title === base);
         const clearGroup = () => {
           hintChoices.delete(group);
+          hiddenHintBases.delete(group);
           if (activeChipGroup === group) {
             activeChipGroup = '';
             restoreHintBranch('');
@@ -3895,16 +3899,25 @@
         if (same) {
           const removePrice = same.remove;
           same.remove = () => { removePrice(); clearGroup(); };
-        } else {
-          entries.push({ title: base, remove: clearGroup });
+        } else if (baseVisible) {
+          entries.push({ title: base, remove() {
+            if (labels.length) {
+              hiddenHintBases.add(group);
+              if (activeChipGroup === group) {
+                activeChipGroup = '';
+                restoreHintBranch('');
+              }
+            } else clearGroup();
+          } });
         }
         for (const [index, label] of labels.entries()) {
           entries.push({ title: label, context: base, remove() {
-            const nested = nestedChips[getNestedChipKey(group, label)] || [];
-            const isRoot = index === 0 && (group === 'manicure' || group === 'pedicure');
-            const isTechnique = index === 1 && ['Hard gel', 'Acrylic powder'].includes(labels[0]) && group === 'manicure';
-            hintChoices.set(group, isRoot || isTechnique ? labels.slice(0, index) :
-              labels.filter((item, position) => position !== index && !nested.includes(item)));
+            const remaining = labels.filter((_, position) => position !== index);
+            if (!remaining.length && !baseVisible) {
+              clearGroup();
+              return;
+            }
+            hintChoices.set(group, remaining);
             activeChipGroup = group;
             restoreHintBranch(group);
           } });
@@ -4312,6 +4325,7 @@
     }
 
     sendRequestButton.addEventListener('click', async () => {
+      if (!state.rescheduleAppointmentId && !getBookingServiceNames().length) return;
       const start = getSelectedTimeSlot();
       if (start == null) return;
       const previousAppointment = state.rescheduleAppointmentId
@@ -4372,6 +4386,7 @@
             serviceGroups: getSelectedServiceGroups(),
             selectedServices: getBookingServiceNames(),
             serviceDetails: getBookingServiceDetails(),
+            technicianComment: serviceText.value.trim(),
             photos: state.photos.filter(Boolean).map(photo => ({ name: photo.name, dataUrl: photo.dataUrl })),
             consentAccepted: consentInput.checked,
             consentVersion: PRIVACY_CONSENT_VERSION
@@ -4398,6 +4413,7 @@
       state.selectedCategories = [];
       state.selectedServices = [];
       hintChoices.clear();
+      hiddenHintBases.clear();
       menuPrices.clear();
       managedServiceDetails = '';
       managedServiceNames = [];
