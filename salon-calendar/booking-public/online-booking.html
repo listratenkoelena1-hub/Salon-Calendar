@@ -837,6 +837,12 @@
       text-underline-offset: 3px;
     }
 
+    .inline-action-link:disabled {
+      opacity: 0.65;
+      cursor: default;
+      text-decoration: none;
+    }
+
     .contact-field {
       display: grid;
       gap: 4px;
@@ -1041,10 +1047,63 @@
       align-items: flex-start;
     }
 
-    .booking-hints-block {
+    .booking-service-picker {
       display: grid;
-      gap: 9px;
+      grid-template-columns: minmax(0, 1fr) min(33%, 116px);
+      gap: 12px;
+      align-items: start;
     }
+
+    .booking-service-picker .menu-button { width: 100%; transform: none; }
+    .booking-service-picker .menu-button img { max-width: 100%; }
+    .booking-service-picker .chip { max-width: 100%; white-space: normal; text-align: left; }
+    .booking-service-picker .chips { min-width: 0; }
+    .booking-selected-services { display: grid; gap: 5px; min-width: 0; }
+    .booking-selected-services[hidden], .menu-selected-services[hidden] { display: none; }
+    .booking-selected-box {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 9px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fff;
+    }
+    .booking-selection {
+      display: inline-flex;
+      align-items: center;
+      min-width: 0;
+      max-width: 100%;
+      gap: 3px;
+      padding: 0 4px 0 10px;
+      border-radius: 16px;
+      background: #f1f5eb;
+      color: #294728;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+    .booking-selection button {
+      flex: 0 0 auto;
+      border: 0;
+      padding: 0;
+      min-width: 30px;
+      min-height: 36px;
+      background: transparent;
+      color: inherit;
+      font-size: 20px;
+      cursor: pointer;
+    }
+    #serviceText { min-height: 0; height: auto; padding-block: 8px; }
+    #menuModal .menu-foot { display: grid; justify-content: stretch; gap: 8px; }
+    .menu-foot-actions, .menu-selected-services {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .menu-selected-services { text-align: left; font-size: 14px; }
+    .menu-selected-services > div { min-width: 0; overflow: auto; max-height: 20dvh; }
+    #menuServiceTotal { white-space: nowrap; }
 
     .service-details-field,
     .booking-photo-field {
@@ -1780,19 +1839,25 @@
 
           <section class="screen" data-screen="services">
             <header>
-              <div class="screen-heading-row"><h2>What would you like to do?</h2><button class="menu-button" id="openMenu" type="button" aria-label="Open Price List">
-                <img src="price-list-lines.png" alt="" aria-hidden="true">
-                <span>Price List</span>
-              </button></div>
-              <div class="note">Choose from hints, check our Price List, or write in your own words.<br>Everything you write here will be shown to your technician.</div>
+              <h2>What would you like to do?</h2>
+              <div class="note">Select a service using the Service Guide or browse our Price List for descriptions and pricing.</div>
             </header>
             <div class="content">
-              <div class="service-details-field">
-                <textarea id="serviceText" aria-label="Service details" placeholder="Write in detail what you would like to do, and add anything else you want us to know."></textarea>
+              <div class="booking-service-picker">
+                <div class="chips" id="categoryChips" aria-label="Service guide"></div>
+                <button class="menu-button" id="openMenu" type="button" aria-label="Open Price List">
+                  <img src="price-list-lines.png" alt="" aria-hidden="true">
+                  <span>Price List</span>
+                </button>
               </div>
-              <div class="booking-hints-block">
-                <label>Choose from hints</label>
-                <div class="chips" id="categoryChips"></div>
+              <section class="booking-selected-services" id="selectedServicesSection" aria-labelledby="selectedServicesHeading" hidden>
+                <label id="selectedServicesHeading">Your Service</label>
+                <div class="booking-selected-box" id="selectedServicesBox"></div>
+              </section>
+              <div class="service-details-field">
+                <label for="serviceText">Comment for your technician (optional)</label>
+                <div class="note" id="serviceCommentHelp">Anything else your technician should know? Leave a note here.</div>
+                <textarea id="serviceText" rows="2" maxlength="500" aria-describedby="serviceCommentHelp" placeholder="Write your comment here"></textarea>
               </div>
               <div class="booking-photo-field">
                 <label>Pictures</label>
@@ -1817,7 +1882,7 @@
             </div>
             <nav class="actions">
               <button class="btn" data-back>Back</button>
-              <button class="btn primary" data-next disabled>Continue</button>
+              <button class="btn primary" id="serviceContinue" data-next>Continue</button>
             </nav>
           </section>
 
@@ -2067,8 +2132,14 @@
       </div>
       <div class="menu-body" id="serviceMenu"></div>
       <div class="menu-foot">
-        <span class="brand-sub">Selected services will appear in your request.</span>
-        <button class="btn primary" id="doneMenu" type="button">Done</button>
+        <div class="menu-selected-services" id="menuSelectedServices" aria-live="polite" hidden>
+          <div><strong>Service</strong><br><span id="menuSelectedNames"></span></div>
+          <strong id="menuServiceTotal"></strong>
+        </div>
+        <div class="menu-foot-actions">
+          <span class="brand-sub">Selected services will appear in your request.</span>
+          <button class="btn primary" id="doneMenu" type="button">Done</button>
+        </div>
       </div>
     </div>
   </div>
@@ -2160,6 +2231,10 @@
       : "";
     const APPOINTMENT_PREVIEW_ENABLED = Boolean(APPOINTMENT_PREVIEW_SCENARIO);
     const APPOINTMENT_PREVIEW_CODE = "123456";
+    const VERIFICATION_RESEND_SECONDS = 60;
+    let verificationResendDeadline = 0;
+    let verificationResendTimer = 0;
+    let verificationRequestPending = false;
 
     const infoArticles = [
       {
@@ -2241,6 +2316,12 @@
     let activeChipGroup = '';
     let activeNestedChip = '';
     let activeChipSelections = [];
+    const hintChoices = new Map();
+    const hiddenHintBases = new Set();
+    const menuPrices = new Map();
+    const maxBookingServices = 12;
+    let managedServiceDetails = '';
+    let managedServiceNames = [];
 
     const baseChips = [
       { label: 'Manicure', group: 'manicure', match: /\b(manicure|mani)\b/i },
@@ -2790,9 +2871,10 @@
 
     function updateButtons() {
       document.querySelectorAll('[data-next]').forEach((button, index) => {
+        if (button.id === 'serviceContinue') return;
         const valid = [
           nameInput.value.trim() && isValidPhoneNumber(phoneInput.value) && isValidOptionalEmail(emailInput.value) && consentInput.checked,
-          serviceText.value.trim() || state.selectedServices.length,
+          true,
           dateInput.value && state.staff && state.time
         ][index];
         button.disabled = !valid;
@@ -3114,10 +3196,10 @@
       const appointment = getSelectedManagedAppointment();
       if (!appointment || appointment.canReschedule === false) return;
       state.rescheduleAppointmentId = appointment.id;
-      state.selectedServices = Array.isArray(appointment.selectedServices)
+      managedServiceNames = Array.isArray(appointment.selectedServices)
         ? appointment.selectedServices.slice(0, 12)
         : [];
-      serviceText.value = appointment.service || state.selectedServices.join(', ');
+      managedServiceDetails = appointment.serviceDetails || appointment.service || managedServiceNames.join(', ');
       dateInput.value = appointment.date || dateInput.value;
       updateDateDisplay();
       state.staff = '';
@@ -3139,15 +3221,26 @@
       return true;
     }
 
-    async function requestAppointmentVerificationCode({ resend = false, button } = {}) {
+    function updateVerificationResendControls() {
+      window.clearTimeout(verificationResendTimer);
+      const remaining = Math.max(0, Math.ceil((verificationResendDeadline - Date.now()) / 1000));
+      for (const [id, label] of [['sendVerificationCode', 'Send verification code'], ['sendNewCode', 'Send new code']]) {
+        const control = document.getElementById(id);
+        control.disabled = verificationRequestPending || remaining > 0;
+        control.textContent = verificationRequestPending ? 'Sending...' :
+          (remaining > 0 ? 'Send new code in ' + remaining + 's' : label);
+      }
+      if (remaining > 0) verificationResendTimer = window.setTimeout(updateVerificationResendControls, 250);
+    }
+
+    async function requestAppointmentVerificationCode({ resend = false } = {}) {
+      if (verificationRequestPending || Date.now() < verificationResendDeadline) return false;
       const error = document.getElementById('verificationSendError');
       const resendStatus = document.getElementById('newCodeStatus');
       error.classList.remove('visible');
       resendStatus.classList.remove('visible');
-      if (button) {
-        button.disabled = true;
-        button.textContent = resend ? 'Sending...' : 'Sending...';
-      }
+      verificationRequestPending = true;
+      updateVerificationResendControls();
 
       try {
         let resultData;
@@ -3172,14 +3265,19 @@
         if (!state.verificationChallengeId) throw new Error('Missing verification challenge.');
 
         const maskedPhone = String(resultData.maskedPhone || maskPhoneNumber(phoneInput.value));
-        document.getElementById('verificationCodeMessage').textContent = `We sent a six-digit code to ${maskedPhone}. Enter it below to access your appointments.`;
+        document.getElementById('verificationCodeMessage').textContent = APPOINTMENT_PREVIEW_ENABLED
+          ? `Preview only: no text message is sent. Enter ${APPOINTMENT_PREVIEW_CODE} to test appointment management.`
+          : `A six-digit code was requested for ${maskedPhone}. Enter it below when it arrives.`;
+        verificationResendDeadline = Date.now() + VERIFICATION_RESEND_SECONDS * 1000;
         verificationCodeInput.value = '';
         verificationCodeInput.setAttribute('aria-invalid', 'false');
         document.getElementById('verificationCodeError').classList.remove('visible');
         continueVerificationButton.disabled = true;
 
         if (resend) {
-          resendStatus.textContent = 'A new verification code has been sent.';
+          resendStatus.textContent = APPOINTMENT_PREVIEW_ENABLED
+            ? 'Preview code ready. No text message was sent.'
+            : 'A new verification code was requested.';
           resendStatus.classList.add('visible');
           verificationCodeInput.focus();
         } else {
@@ -3188,6 +3286,10 @@
         }
         return true;
       } catch (requestError) {
+        const retryAfter = Number(requestError?.details?.retryAfterSeconds);
+        if (requestError?.details?.reason === 'cooldown' && Number.isFinite(retryAfter) && retryAfter > 0) {
+          verificationResendDeadline = Date.now() + retryAfter * 1000;
+        }
         const message = getCallableErrorMessage(
           requestError,
           'We could not send a verification code right now. Please try again or contact salon.'
@@ -3197,16 +3299,17 @@
         target.classList.add('visible');
         return false;
       } finally {
-        if (button) {
-          button.disabled = false;
-          button.textContent = resend ? 'Send new code' : 'Send verification code';
-        }
+        verificationRequestPending = false;
+        updateVerificationResendControls();
       }
     }
 
     const bookingNextButtons = Array.from(document.querySelectorAll('[data-next]'));
     bookingNextButtons[0]?.addEventListener('click', () => runUpcomingAppointmentCheck());
-    bookingNextButtons[1]?.addEventListener('click', () => go(2));
+    bookingNextButtons[1]?.addEventListener('click', () => {
+      if (getBookingServiceNames().length) go(2);
+      else scrollStepProgressIntoView();
+    });
     bookingNextButtons[2]?.addEventListener('click', () => go(3));
     document.querySelectorAll('[data-back]').forEach(button => button.addEventListener('click', () => {
       if (state.rescheduleAppointmentId && state.screen === 'schedule') {
@@ -3231,7 +3334,7 @@
         nameInput.value.trim() &&
         isValidPhoneNumber(phoneInput.value) &&
         dateInput.value &&
-        (serviceText.value.trim() || state.selectedServices.length)
+        getBookingServiceNames().length
       ) {
         clientAvailabilityRefreshTimer = window.setTimeout(refreshAvailability, 450);
       }
@@ -3380,13 +3483,6 @@
       showScreen('contact');
     });
 
-    serviceText.addEventListener('input', () => {
-      activeChipSelections = [];
-      activeNestedChip = '';
-      renderCategories();
-      refreshAvailability();
-      updateButtons();
-    });
     dateInput.addEventListener('input', updateDateDisplay);
     dateInput.addEventListener('change', () => {
       updateDateDisplay();
@@ -3398,14 +3494,7 @@
         else { dateInput.focus(); dateInput.click(); }
       });
     }
-    serviceText.addEventListener('change', refreshAvailability);
     consentInput.addEventListener('change', updateButtons);
-
-    function hasServiceText(patternOrText) {
-      const text = serviceText.value || '';
-      if (patternOrText instanceof RegExp) return patternOrText.test(text);
-      return text.toLowerCase().includes(String(patternOrText || '').toLowerCase());
-    }
 
     function getNestedChipKey(group, label) {
       return `${group}:${label}`;
@@ -3422,10 +3511,6 @@
     const pedicureGelPolishChips = ['Removing', 'Design', 'Paraffin wax'];
     const pedicureToenailChips = ['Acrylic powder', 'Hard gel', 'Removing', 'Design'];
     const pedicureToenailMaterials = ['Acrylic powder', 'Hard gel'];
-
-    function hasAnyServiceText(labels) {
-      return labels.some(label => hasServiceText(label));
-    }
 
     function hasChipSelection(label) {
       return activeChipSelections.includes(label);
@@ -3506,11 +3591,6 @@
       return [];
     }
 
-    function shouldShowPedicureBaseChip() {
-      const rootSelection = pedicureRootChips.find(label => hasChipSelection(label));
-      return ['No color', 'Gel polish', 'Change color, no washing'].includes(rootSelection);
-    }
-
     function getNestedChipLabels(key) {
       if (key === 'manicure:Change shape' && hasAnyChipSelection(manicureShapeChips)) return [];
       return nestedChips[key] || [];
@@ -3543,15 +3623,10 @@
       }
 
       const hasBranchChips = chips.some(chip => chip.kind === 'related' || chip.kind === 'nested');
-      const showActiveBaseChip = Boolean(activeChipGroup && (
-        activeNestedChip ||
-        !hasBranchChips ||
-        (activeChipGroup === 'pedicure' && shouldShowPedicureBaseChip())
-      ));
       if (activeChipGroup && hasBranchChips) chips.push({ kind: 'break' });
 
       baseChips.forEach(chip => {
-        if (chip.group !== activeChipGroup || showActiveBaseChip) {
+        if (chip.group !== activeChipGroup) {
           chips.push({
             label: chip.label,
             group: chip.group,
@@ -3571,9 +3646,11 @@
       wrap.querySelectorAll('button').forEach(button => {
         button.addEventListener('click', () => {
           if (button.dataset.kind === 'base') {
+            if (!hintChoices.has(button.dataset.group) && getBookingServiceNames().length >= maxBookingServices) return;
             activeChipGroup = button.dataset.group;
-            activeNestedChip = '';
-            activeChipSelections = [];
+            if (!hintChoices.has(activeChipGroup)) hintChoices.set(activeChipGroup, []);
+            else if (hiddenHintBases.has(activeChipGroup)) hiddenHintBases.delete(activeChipGroup);
+            restoreHintBranch(activeChipGroup);
           } else if (button.dataset.kind === 'related') {
             if (!activeChipSelections.includes(button.dataset.chip)) activeChipSelections.push(button.dataset.chip);
             const nestedKey = getNestedChipKey(button.dataset.group, button.dataset.chip);
@@ -3581,10 +3658,7 @@
           } else if (button.dataset.kind === 'nested') {
             if (!activeChipSelections.includes(button.dataset.chip)) activeChipSelections.push(button.dataset.chip);
           }
-          addChipServiceText(button.dataset.chip, button.dataset.group);
-          renderCategories();
-          refreshAvailability();
-          updateButtons();
+          updateServiceSelection();
         });
       });
     }
@@ -3729,43 +3803,24 @@
     }
 
     function getSelectedServiceGroups() {
-      const text = serviceText.value || '';
-      const recognitionText = text.replace(/\bparaffin(?:\s+wax)?\b|парафин/giu, ' ');
-      const groups = [];
-      const addGroup = group => {
-        if (group && !groups.includes(group)) groups.push(group);
-      };
-      const hasText = pattern => pattern.test(recognitionText);
-      const selectedServiceParts = text
-        .split(',')
-        .map(item => item.trim().toLowerCase())
-        .filter(Boolean);
-      const selectedBaseGroups = baseChips
-        .filter(chip => selectedServiceParts.includes(chip.label.toLowerCase()) || activeChipGroup === chip.group)
-        .map(chip => chip.group);
-      const hasAcrylicWork = hasText(/acrylic|acrylic powder|акрил/i);
-      const hasHardGelOrRefillWork = hasText(/hard gel|builder gel|gel overlay|nail extension|full set|new set|refill|fill|correction|\bf\b|\br\b|коррекц|наращ/i);
-      const hasPedicureWork = hasText(/pedicure|\bpedi\b|\bp\b|\bpm\b|\bmp\b|toe|toenail|педикюр/i) || selectedBaseGroups.includes('pedicure');
-      const hasManicureWork = hasText(/manicure|\bmani\b|\bm\b|\bpm\b|\bmp\b|nail|powder|gel polish|shellac|regular polish|change color|french|design|shape|маникюр|ногт/i) || selectedBaseGroups.includes('manicure') || hasHardGelOrRefillWork;
-      const hasExplicitManicureWork = hasText(/manicure|\bmani\b|\bm\b|\bpm\b|\bmp\b|gel polish|shellac|regular polish|change color|french|design|shape|маникюр/i) || selectedBaseGroups.includes('manicure');
-      const shouldInferCategoryFromText = !activeChipGroup && selectedBaseGroups.length === 0;
-
-      selectedBaseGroups.forEach(group => {
-        if (group === 'manicure') return;
-        addGroup(group);
-      });
-
-      if (shouldInferCategoryFromText) {
-        if (/brow|eyebrow|tint/i.test(text)) addGroup('brows');
-        if (/lash|eyelash/i.test(text)) addGroup('lashes');
-        if (/wax|waxing/i.test(text) && !/brow|eyebrow/i.test(text)) addGroup('waxing');
+      if (state.rescheduleAppointmentId) return [];
+      const groups = new Set();
+      for (const [group, labels] of hintChoices) {
+        groups.add(group);
+        if (labels.includes('Acrylic powder')) groups.add('acrylics');
       }
-
-      if (hasPedicureWork) addGroup('pedicure');
-      if (hasAcrylicWork) addGroup('acrylics');
-      if (hasManicureWork && (!hasAcrylicWork || hasExplicitManicureWork)) addGroup('manicure');
-
-      return groups.length ? groups : ['manicure', 'pedicure'];
+      for (const title of state.selectedServices) {
+        const item = menuPrices.get(title);
+        const cat = item?.cat || '';
+        if (/brow/i.test(title)) groups.add('brows');
+        else if (/lash/i.test(cat)) groups.add('lashes');
+        else if (/wax/i.test(cat)) groups.add('waxing');
+        else if (/combo/i.test(cat)) { groups.add('manicure'); groups.add('pedicure'); }
+        else if (/acrylic/i.test(title) && !/\btoenail\b/i.test(title)) groups.add('acrylics');
+        else if (/pedi|^toe/i.test(cat) || /toe\s*nail/i.test(title) || item?.kind === 'pedicure') groups.add('pedicure');
+        else groups.add('manicure');
+      }
+      return [...groups];
     }
 
     async function refreshAvailability() {
@@ -3784,12 +3839,8 @@
           client: nameInput.value.trim(),
           phone: phoneInput.value.trim(),
           serviceGroups: getSelectedServiceGroups(),
-          selectedServices: serviceText.value
-            .split(/[,;]/)
-            .map(item => item.trim())
-            .filter(Boolean)
-            .slice(0, 12),
-          serviceDetails: serviceText.value.trim()
+          selectedServices: getBookingServiceNames(),
+          serviceDetails: getBookingServiceDetails()
         });
         if (requestId !== availabilityRequestId) return;
         availability = result.data;
@@ -3833,57 +3884,115 @@
           return service;
         });
     }
-    function getServiceTextParts() {
-      return serviceText.value
-        .split(',')
-        .map(item => item.trim())
-        .filter(Boolean);
-    }
-
-    function getChipServiceTextSegments() {
-      return serviceText.value
-        .split(';')
-        .map(item => item.trim())
-        .filter(Boolean);
-    }
-
     function getChipSegmentBaseLabel(group) {
-      const base = baseChips.find(chip => chip.group === group);
-      return base?.label || serviceGroupLabels[group] || '';
+      return baseChips.find(chip => chip.group === group)?.label || serviceGroupLabels[group] || '';
     }
 
-    function addChipServiceText(title, group) {
-      if (!group) {
-        addServiceText(title);
-        return;
+    function restoreHintBranch(group) {
+      activeChipSelections = hintChoices.get(group) || [];
+      activeNestedChip = activeChipSelections.map(label => getNestedChipKey(group, label))
+        .filter(key => nestedChips[key]).at(-1) || '';
+    }
+
+    function getBookingServiceNames() {
+      if (state.rescheduleAppointmentId) return managedServiceNames;
+      const chosen = [...state.selectedServices];
+      for (const [group, labels] of hintChoices) {
+        const title = [getChipSegmentBaseLabel(group), ...labels].join(' ');
+        if (!chosen.includes(title)) chosen.push(title);
       }
+      return chosen;
+    }
 
-      const baseLabel = getChipSegmentBaseLabel(group);
-      const segments = getChipServiceTextSegments();
-      const segmentIndex = segments.findIndex(segment => segment.toLowerCase().startsWith(baseLabel.toLowerCase()));
-      const currentSegment = segmentIndex >= 0 ? segments[segmentIndex] : baseLabel;
+    function getBookingServiceDetails() {
+      if (state.rescheduleAppointmentId) return managedServiceDetails;
+      return getBookingServiceNames().join('; ').slice(0, 1200);
+    }
 
-      if (!currentSegment.toLowerCase().includes(String(title || '').toLowerCase())) {
-        const nextSegment = currentSegment ? `${currentSegment} ${title}` : title;
-        if (segmentIndex >= 0) segments[segmentIndex] = nextSegment;
-        else segments.push(nextSegment);
-      } else if (segmentIndex < 0 && currentSegment) {
-        segments.push(currentSegment);
+    function renderSelectedServices() {
+      const entries = state.selectedServices.map(title => ({ title, remove() {
+        state.selectedServices = state.selectedServices.filter(item => item !== title);
+        menuPrices.delete(title);
+      } }));
+      for (const [group, labels] of hintChoices) {
+        const base = getChipSegmentBaseLabel(group);
+        const baseVisible = !hiddenHintBases.has(group);
+        const same = baseVisible && labels.length === 0 && entries.find(entry => entry.title === base);
+        const clearGroup = () => {
+          hintChoices.delete(group);
+          hiddenHintBases.delete(group);
+          if (activeChipGroup === group) {
+            activeChipGroup = '';
+            restoreHintBranch('');
+          }
+        };
+        if (same) {
+          const removePrice = same.remove;
+          same.remove = () => { removePrice(); clearGroup(); };
+        } else if (baseVisible) {
+          entries.push({ title: base, remove() {
+            if (labels.length) {
+              hiddenHintBases.add(group);
+              if (activeChipGroup === group) {
+                activeChipGroup = '';
+                restoreHintBranch('');
+              }
+            } else clearGroup();
+          } });
+        }
+        for (const [index, label] of labels.entries()) {
+          entries.push({ title: label, context: base, remove() {
+            const remaining = labels.filter((_, position) => position !== index);
+            if (!remaining.length && !baseVisible) {
+              clearGroup();
+              return;
+            }
+            hintChoices.set(group, remaining);
+            activeChipGroup = group;
+            restoreHintBranch(group);
+          } });
+        }
       }
-
-      serviceText.value = segments.join('; ');
+      const section = document.getElementById('selectedServicesSection');
+      const box = document.getElementById('selectedServicesBox');
+      section.hidden = !entries.length;
+      box.innerHTML = entries.map(({ title, context }, index) =>
+        '<span class="booking-selection"><span>' + escapeHtml(title) +
+        '</span><button type="button" data-remove-service="' + index + '" aria-label="Remove ' +
+        escapeHtml(context ? context + ': ' + title : title) + '">×</button></span>').join('');
+      box.querySelectorAll('button').forEach((button, index) => button.addEventListener('click', () => {
+        entries[index].remove();
+        updateServiceSelection();
+        (box.querySelectorAll('button')[index] || box.querySelector('button') ||
+          document.querySelector('#categoryChips button'))?.focus();
+      }));
     }
 
-    function addServiceText(title) {
-      const parts = getServiceTextParts();
-      if (!parts.includes(title)) parts.push(title);
-      serviceText.value = parts.join(', ');
+    function getMenuPriceTotal(items) {
+      const prices = items.map(({ price }) => Number(/\$([\d.]+)/.exec(price)?.[1]) || 0);
+      const sum = prices.reduce((total, price) => total + Math.round(price * 100), 0) / 100;
+      const minimum = items.some(({ price }) => /from|and up/i.test(price));
+      return (minimum ? 'From ' : '') + '$' + sum.toFixed(2);
     }
 
-    function removeServiceText(title) {
-      serviceText.value = getServiceTextParts()
-        .filter(item => item !== title)
-        .join(', ');
+    function renderMenuSelection() {
+      const items = state.selectedServices.map(title => menuPrices.get(title)).filter(Boolean);
+      document.getElementById('menuSelectedServices').hidden = !items.length;
+      document.getElementById('menuSelectedNames').textContent = items.map(item => item.title).join(' · ');
+      document.getElementById('menuServiceTotal').textContent = items.length ? getMenuPriceTotal(items) : '';
+    }
+
+    function updateServiceSelection() {
+      renderCategories();
+      renderSelectedServices();
+      renderMenuSelection();
+      state.time = '';
+      if (getBookingServiceNames().length) refreshAvailability();
+      else {
+        ++availabilityRequestId;
+        availabilityLoading = false;
+      }
+      updateButtons();
     }
 
     function scrollMenuElementIntoView(item, block = 'start') {
@@ -3976,7 +4085,7 @@
               ${official}
               ${description}
             </span>
-            <input type="checkbox" data-service="${service.title}" ${checked} ${disabled}>
+            <input type="checkbox" data-service="${escapeHtml(service.title)}" data-price="${escapeHtml(service.price)}" data-category="${escapeHtml(service.cat)}" data-menu-kind="${escapeHtml(group.kind || '')}" ${checked} ${disabled}>
           </label>
         `;
       }).join('');
@@ -3989,7 +4098,7 @@
         <button class="menu-row menu-row-sub ${isOpen ? 'open' : ''}" type="button" data-subgroup="${key}">
           <span>${subgroup.name}</span><span aria-hidden="true">${isOpen ? '-' : '+'}</span>
         </button>
-        ${isOpen ? `<div class="menu-service-list menu-service-list-sub">${renderServiceCards(subgroup)}</div>` : ''}
+        ${isOpen ? `<div class="menu-service-list menu-service-list-sub">${renderServiceCards({ ...subgroup, kind: parentKey })}</div>` : ''}
       `;
     }
 
@@ -4088,20 +4197,32 @@
         input.addEventListener('change', () => {
           const title = input.dataset.service;
           if (input.checked) {
+            if (!getBookingServiceNames().includes(title) && getBookingServiceNames().length >= maxBookingServices) {
+              input.checked = false;
+              return;
+            }
             if (!state.selectedServices.includes(title)) state.selectedServices.push(title);
-            addServiceText(title);
+            menuPrices.set(title, { title, price: input.dataset.price, cat: input.dataset.category, kind: input.dataset.menuKind });
           } else {
             state.selectedServices = state.selectedServices.filter(item => item !== title);
-            removeServiceText(title);
+            menuPrices.delete(title);
+            const same = baseChips.find(chip => chip.label === title);
+            if (same && hintChoices.get(same.group)?.length === 0) {
+              hintChoices.delete(same.group);
+              if (activeChipGroup === same.group) {
+                activeChipGroup = '';
+                restoreHintBranch('');
+              }
+            }
           }
-          refreshAvailability();
-          updateButtons();
+          updateServiceSelection();
         });
       });
     }
 
     document.getElementById('openMenu').addEventListener('click', () => {
       renderMenu();
+      renderMenuSelection();
       openMenuModal();
     });
     document.getElementById('shareBookingBtn').addEventListener('click', openShareModal);
@@ -4218,13 +4339,14 @@
         ['Date', dateInput.value],
         ['Technician', staffName],
         ['Time', state.time],
-        ['Service details', serviceText.value.trim() || 'Written in notes'],
+        ['Service', state.rescheduleAppointmentId ? managedServiceDetails : getBookingServiceNames().join('; ')],
+        ['Comment for your technician', state.rescheduleAppointmentId ? '' : serviceText.value.trim()],
         ['Pictures', `${state.photos.filter(Boolean).length} selected`]
       ];
       document.getElementById('review').innerHTML = items.map(([label, value]) => `
         <div class="review-item">
           <div class="review-label">${label}</div>
-          <div class="review-value">${value || '-'}</div>
+          <div class="review-value">${escapeHtml(value || '-')}</div>
         </div>
       `).join('');
       sendRequestButton.textContent = state.rescheduleAppointmentId
@@ -4233,6 +4355,7 @@
     }
 
     sendRequestButton.addEventListener('click', async () => {
+      if (!state.rescheduleAppointmentId && !getBookingServiceNames().length) return;
       const start = getSelectedTimeSlot();
       if (start == null) return;
       const previousAppointment = state.rescheduleAppointmentId
@@ -4291,12 +4414,9 @@
             start,
             selectedLanguage: 'English',
             serviceGroups: getSelectedServiceGroups(),
-            selectedServices: serviceText.value
-              .split(/[,;]/)
-              .map(item => item.trim())
-              .filter(Boolean)
-              .slice(0, 12),
-            serviceDetails: serviceText.value.trim(),
+            selectedServices: getBookingServiceNames(),
+            serviceDetails: getBookingServiceDetails(),
+            technicianComment: serviceText.value.trim(),
             photos: state.photos.filter(Boolean).map(photo => ({ name: photo.name, dataUrl: photo.dataUrl })),
             consentAccepted: consentInput.checked,
             consentVersion: PRIVACY_CONSENT_VERSION
@@ -4322,6 +4442,11 @@
       clearVerifiedAppointmentAccess();
       state.selectedCategories = [];
       state.selectedServices = [];
+      hintChoices.clear();
+      hiddenHintBases.clear();
+      menuPrices.clear();
+      managedServiceDetails = '';
+      managedServiceNames = [];
       state.staff = '';
       state.time = '';
       state.photos = [];
@@ -4337,6 +4462,8 @@
       resetPhotoSlots();
       setInitialDate();
       renderCategories();
+      renderSelectedServices();
+      renderMenuSelection();
       renderStaff();
       renderTimes();
       go(0);

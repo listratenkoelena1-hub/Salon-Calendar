@@ -1574,8 +1574,16 @@ function getAvailabilityForDate({
   };
 }
 
-function buildRequestNote({ selectedServices, serviceDetails }) {
-  return String(serviceDetails || "").trim().slice(0, MAX_REQUEST_TEXT);
+function buildRequestNote({ serviceDetails, technicianComment = "" }) {
+  const service = String(serviceDetails || "").trim().slice(0, MAX_REQUEST_TEXT);
+  return technicianComment ? `${service}\nNote: ${technicianComment}` : service;
+}
+
+function getAppointmentServiceDetails(appointment) {
+  const note = String(appointment?.note || "");
+  const comment = String(appointment?.technicianComment || "");
+  const suffix = comment ? `\nNote: ${comment}` : "";
+  return suffix && note.endsWith(suffix) ? note.slice(0, -suffix.length) : note;
 }
 
 function getStaffName(staffRecords, staffId) {
@@ -2296,18 +2304,17 @@ exports.mutateAppointment = onCall(
               )))
             : null
         );
-        const serviceTextWasEdited = Boolean(
-          before && String(before.note || "") !== String(after.note || "")
-        );
+        const serviceDetails = getAppointmentServiceDetails(after);
+        const serviceTextWasEdited = Boolean(before && getAppointmentServiceDetails(before) !== serviceDetails);
         if (serviceTextWasEdited) after.selectedServices = [];
         const serviceInput = {
           selectedServices: serviceTextWasEdited
             ? []
             : (Array.isArray(after.selectedServices) ? after.selectedServices : []),
-          serviceDetails: after.note || "",
+          serviceDetails,
           requestedGroups: getRequestedServiceGroups({
             selectedServices: Array.isArray(after.selectedServices) ? after.selectedServices : [],
-            serviceDetails: after.note || ""
+            serviceDetails
           })
         };
         const requestedServiceIntent = parseServiceIntent(serviceInput);
@@ -3289,6 +3296,7 @@ function buildBookingManagementAppointment(appointment, staffRecords, salonNow =
     requestedStaffId: String(appointment.requestedStaffId || appointment.staffId || ""),
     technician: getStaffName(staffRecords, appointment.staffId),
     service: String(appointment.note || selectedServiceText || "Service details not provided").trim().slice(0, 600),
+    ...(appointment.technicianComment ? { serviceDetails: getAppointmentServiceDetails(appointment) } : {}),
     selectedServices: Array.isArray(appointment.selectedServices)
       ? appointment.selectedServices.map(item => String(item || "").trim()).filter(Boolean).slice(0, 12)
       : [],
@@ -3877,7 +3885,7 @@ exports.rescheduleOnlineBookingAppointment = onCall(
       if (!selectedStaff) throw new HttpsError("failed-precondition", "Selected technician is not available.");
       const requestedGroups = getRequestedServiceGroups({
         selectedServices: before.selectedServices,
-        serviceDetails: before.note,
+        serviceDetails: getAppointmentServiceDetails(before),
         serviceGroups: before.serviceGroups
       });
       if (!staffCanDoServiceGroups(selectedStaff, requestedGroups)) {
@@ -4046,6 +4054,10 @@ exports.createOnlineBookingRequest = onCall(
     const selectedServices = Array.isArray(input.selectedServices)
       ? input.selectedServices.map(item => String(item || "").trim()).filter(Boolean).slice(0, 12)
       : [];
+    const usesServicePicker = Object.hasOwn(input, "technicianComment");
+    const technicianComment = usesServicePicker
+      ? assertString(input.technicianComment, "technicianComment", { max: 500 })
+      : "";
     const requestedGroups = getRequestedServiceGroups(input);
     const uploadedPhotos = validatePhotoUploads(input.photos);
     const consentVersion = String(input.consentVersion || "").trim();
@@ -4060,7 +4072,7 @@ exports.createOnlineBookingRequest = onCall(
       );
     }
 
-    if (!serviceDetails && !selectedServices.length) {
+    if (!selectedServices.length && (usesServicePicker || !serviceDetails)) {
       throw new HttpsError("invalid-argument", "Service details are required.");
     }
 
@@ -4443,8 +4455,10 @@ exports.createOnlineBookingRequest = onCall(
         client,
         note: buildRequestNote({
           selectedServices: primarySelectedServices,
-          serviceDetails: primaryServiceDetails
+          serviceDetails: primaryServiceDetails,
+          technicianComment
         }),
+        ...(technicianComment ? { technicianComment } : {}),
         noShow: false,
         canceled: false,
         cancelComment: null,
@@ -4492,7 +4506,8 @@ exports.createOnlineBookingRequest = onCall(
             suppressClientNotifications: true,
             note: buildRequestNote({
               selectedServices: splitAssignment.feet.selectedServices,
-              serviceDetails: splitAssignment.feet.serviceDetails
+              serviceDetails: splitAssignment.feet.serviceDetails,
+              technicianComment
             }),
             selectedServices: splitAssignment.feet.selectedServices,
             photoRefs: [],
@@ -4613,7 +4628,7 @@ exports.createOnlineBookingRequest = onCall(
           appointmentData: {
             ...appointmentData,
             phone,
-            note: buildRequestNote({ selectedServices, serviceDetails })
+            note: buildRequestNote({ serviceDetails, technicianComment })
           },
           staffRecords,
           email
