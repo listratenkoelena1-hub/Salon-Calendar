@@ -1,6 +1,7 @@
 "use strict";
 
 const crypto = require("crypto");
+const { getAppointmentStartMillis } = require("./online-booking-reminder");
 
 function normalizePhoneDigits(value) {
   let digits = String(value || "").replace(/\D/g, "");
@@ -82,16 +83,9 @@ function timestampToMillis(value) {
   return 0;
 }
 
-function getPhotoRetentionDeadlineMs(appointment, ttlMs, fallbackNowMs = Date.now()) {
-  const status = String(appointment?.status || "");
-  const wasCancelledByClient = status === "cancelled" && appointment?.canceled === true;
-  if (!["confirmed", "declined"].includes(status) && !wasCancelledByClient) return null;
-
-  const decisionTimestamp = status === "confirmed"
-    ? appointment.confirmedAt
-    : (status === "declined" ? appointment.declinedAt : appointment.canceledAt);
-  const decisionMs = timestampToMillis(decisionTimestamp) || fallbackNowMs;
-  return decisionMs + ttlMs;
+function getPhotoRetentionDeadlineMs(appointment) {
+  const startMs = getAppointmentStartMillis(appointment);
+  return startMs === null ? null : startMs + 2 * 60 * 60 * 1000;
 }
 
 function getClientCancellationRecordState(appointment = {}) {

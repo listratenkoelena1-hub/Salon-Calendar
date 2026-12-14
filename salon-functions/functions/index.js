@@ -144,7 +144,6 @@ const BOOKING_SERVICE_GROUPS = ["manicure", "pedicure", "acrylics", "brows", "wa
 const DEFAULT_BOOKING_SERVICE_GROUPS = ["manicure", "pedicure"];
 const MAX_PHOTO_UPLOADS = 3;
 const MAX_PHOTO_BYTES = 1250000;
-const PHOTO_TTL_MS = 24 * 60 * 60 * 1000;
 const STAFF_NOTIFICATION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const CHAT_TRANSLATION_CACHE_COLLECTION = "chatTranslations";
 const RELEASE_NOTICE_VERSION = "chat-translation-v1";
@@ -1894,32 +1893,18 @@ function validatePhotoUploads(value) {
   });
 }
 
-async function storeOnlineBookingPhotos({ photos, appointmentId, requestId }) {
+async function storeOnlineBookingPhotos({ photos, appointmentId, requestId, date, start }) {
   if (!photos.length) return null;
 
   const token = crypto.randomBytes(24).toString("base64url");
   const bucket = getPhotoBucket();
-  const files = [];
-
-  for (let index = 0; index < photos.length; index += 1) {
-    const photo = photos[index];
+  const files = photos.map((photo, index) => {
     const extension = photo.contentType === "image/png" ? "png" : photo.contentType === "image/webp" ? "webp" : "jpg";
-    const storagePath = `${PHOTO_STORAGE_PREFIX}/${token}/${index + 1}.${extension}`;
-    await bucket.file(storagePath).save(photo.buffer, {
-      resumable: false,
-      metadata: {
-        contentType: photo.contentType,
-        cacheControl: "private, no-store, max-age=0",
-        metadata: {
-          originalName: photo.name,
-          appointmentId,
-          requestId
-        }
-      }
-    });
-    files.push({ path: storagePath, name: photo.name, contentType: photo.contentType, size: photo.size });
-  }
-
+    return {
+      path: `${PHOTO_STORAGE_PREFIX}/${token}/${index + 1}.${extension}`,
+      name: photo.name, contentType: photo.contentType, size: photo.size
+    };
+  });
   const reviewUrl = getPhotoReviewUrl(token);
   await db.collection(PHOTO_COLLECTION).doc(token).set({
     token,
@@ -1929,10 +1914,28 @@ async function storeOnlineBookingPhotos({ photos, appointmentId, requestId }) {
     files,
     reviewUrl,
     createdAt: FieldValue.serverTimestamp(),
-    retentionState: "pending_appointment_decision",
-    retentionPolicyVersion: 3,
-    expiresAt: null
+    retentionState: "scheduled_visit",
+    retentionPolicyVersion: 4,
+    expiresAt: Timestamp.fromMillis(getPhotoRetentionDeadlineMs({ date, start }))
   });
+
+  try {
+    for (const [index, file] of files.entries()) {
+      await bucket.file(file.path).save(photos[index].buffer, {
+        resumable: false,
+        metadata: {
+          contentType: file.contentType,
+          cacheControl: "private, no-store, max-age=0",
+          metadata: { originalName: file.name, appointmentId, requestId }
+        }
+      });
+    }
+  } catch (error) {
+    await closePhotoReview(token, "abandoned").catch(cleanupError => {
+      console.error("Incomplete photo upload cleanup will retry:", cleanupError.code || "unknown");
+    });
+    throw error;
+  }
 
   return {
     token,
@@ -1945,11 +1948,7 @@ async function deletePhotoFiles(files) {
   const bucket = getPhotoBucket();
   await Promise.all((files || []).map(async file => {
     if (!file?.path) return;
-    try {
-      await bucket.file(file.path).delete({ ignoreNotFound: true });
-    } catch (error) {
-      console.error("Photo delete error:", file.path, error);
-    }
+    await bucket.file(file.path).delete({ ignoreNotFound: true });
   }));
 }
 
@@ -1959,11 +1958,14 @@ async function closePhotoReview(token, status) {
   const snap = await ref.get();
   if (!snap.exists) return;
   const data = snap.data() || {};
+  await ref.update({ status: "deleting", expiresAt: Timestamp.now() });
   await deletePhotoFiles(data.files || []);
   await ref.set({
     status,
     closedAt: FieldValue.serverTimestamp(),
-    filesDeletedAt: FieldValue.serverTimestamp()
+    filesDeletedAt: FieldValue.serverTimestamp(),
+    expiresAt: FieldValue.delete(),
+    files: FieldValue.delete()
   }, { merge: true });
 }
 
@@ -4100,7 +4102,7 @@ exports.createOnlineBookingRequest = onCall(
       }
 
       photoReview = uploadedPhotos.length
-        ? await storeOnlineBookingPhotos({ photos: uploadedPhotos, appointmentId: appointmentRef.id, requestId })
+        ? await storeOnlineBookingPhotos({ photos: uploadedPhotos, appointmentId: appointmentRef.id, requestId, date, start })
         : null;
 
       const result = await db.runTransaction(async tx => {
@@ -4677,10 +4679,15 @@ exports.createOnlineBookingRequest = onCall(
         splitAssignment: Boolean(splitAssignment)
       };
     });
+      if (result.duplicate && photoReview?.token) {
+        await closePhotoReview(photoReview.token, "abandoned");
+      }
       return result;
     } catch (error) {
       if (photoReview?.token) {
-        await closePhotoReview(photoReview.token, "abandoned");
+        await closePhotoReview(photoReview.token, "abandoned").catch(cleanupError => {
+          console.error("Booking photo cleanup will retry:", cleanupError.code || "unknown");
+        });
       }
       throw error;
     }
@@ -5113,25 +5120,21 @@ exports.appointmentPhotoRetentionUpdated = onDocumentUpdated(
   async (event) => {
     const before = event.data?.before?.data() || {};
     const after = event.data?.after?.data() || {};
-    if (after.source !== "online_booking" || before.status === after.status) return;
-    const isClientCancellation = after.status === "cancelled" && after.canceled === true;
-    if (!["confirmed", "declined"].includes(after.status) && !isClientCancellation) return;
-    if (!after.photoReviewToken) return;
+    if (!after.photoReviewToken || (before.date === after.date && before.start === after.start)) return;
 
-    const deadlineMs = getPhotoRetentionDeadlineMs(after, PHOTO_TTL_MS);
-    if (!deadlineMs) return;
-
-    const retentionStartedAt = after.status === "confirmed"
-      ? after.confirmedAt
-      : (after.status === "declined" ? after.declinedAt : after.canceledAt);
-
-    await db.collection(PHOTO_COLLECTION).doc(after.photoReviewToken).set({
-      retentionState: "decision_made",
-      retentionPolicyVersion: 3,
-      decisionStatus: after.status,
-      retentionStartedAt: retentionStartedAt || FieldValue.serverTimestamp(),
-      expiresAt: Timestamp.fromMillis(deadlineMs)
-    }, { merge: true });
+    const ref = db.collection(PHOTO_COLLECTION).doc(after.photoReviewToken);
+    await db.runTransaction(async tx => {
+      const photo = (await tx.get(ref)).data();
+      if (!photo || !["active", "error"].includes(photo.status)) return;
+      const appointment = (await tx.get(event.data.after.ref)).data();
+      if (appointment?.photoReviewToken !== after.photoReviewToken) return;
+      const deadlineMs = getPhotoRetentionDeadlineMs(appointment);
+      if (deadlineMs !== null) tx.update(ref, {
+        retentionState: "scheduled_visit",
+        retentionPolicyVersion: 4,
+        expiresAt: Timestamp.fromMillis(deadlineMs)
+      });
+    });
   }
 );
 
@@ -5214,6 +5217,7 @@ exports.getOnlineBookingPhotos = onCall(
 
     const ref = db.collection(PHOTO_COLLECTION).doc(token);
     let files = [];
+    let expiresAtMillis = null;
 
     await db.runTransaction(async tx => {
       const snap = await tx.get(ref);
@@ -5222,12 +5226,15 @@ exports.getOnlineBookingPhotos = onCall(
       }
 
       const data = snap.data() || {};
-      const expiresAtMs = data.expiresAt?.toMillis ? data.expiresAt.toMillis() : 0;
-      if (expiresAtMs && expiresAtMs <= Date.now()) {
-        throw new HttpsError("failed-precondition", "This photo link has expired.");
-      }
       if (data.status !== "active") {
         throw new HttpsError("failed-precondition", "This photo link is no longer available.");
+      }
+      const appointment = data.appointmentId
+        ? (await tx.get(db.collection("appointments").doc(data.appointmentId))).data()
+        : null;
+      expiresAtMillis = getPhotoRetentionDeadlineMs(appointment);
+      if (appointment?.photoReviewToken !== token || expiresAtMillis === null || expiresAtMillis <= Date.now()) {
+        throw new HttpsError("failed-precondition", "This photo link has expired.");
       }
 
       files = data.files || [];
@@ -5241,17 +5248,14 @@ exports.getOnlineBookingPhotos = onCall(
     try {
       photos = await readPhotoReviewFiles(files);
     } catch (error) {
-      await ref.set({
-        status: "error",
-        error: error?.message || String(error),
-        errorAt: FieldValue.serverTimestamp()
-      }, { merge: true });
       throw new HttpsError("internal", "Photos could not be opened.");
     }
 
+    if (expiresAtMillis <= Date.now()) throw new HttpsError("failed-precondition", "This photo link has expired.");
     return {
       ok: true,
       photos,
+      expiresAtMillis,
       message: "Photos are available until this temporary link expires."
     };
   }
@@ -5616,78 +5620,66 @@ exports.cleanupExpiredOnlineBookingVerificationData = onSchedule(
 exports.cleanupExpiredOnlineBookingPhotos = onSchedule(
   {
     region: "us-central1",
-    schedule: "every 1 hours",
+    schedule: "every 5 minutes",
     timeZone: "America/Edmonton"
   },
   async () => {
-    const nowMs = Date.now();
-    const snap = await db.collection(PHOTO_COLLECTION)
-      .where("expiresAt", "<=", Timestamp.now())
-      .limit(50)
-      .get();
-
-    await Promise.all(snap.docs.map(async docSnap => {
-      const data = docSnap.data() || {};
-      if (data.status === "active" || data.status === "error") {
-        let appointment = null;
-        if (data.appointmentId) {
-          const appointmentSnap = await db.collection("appointments").doc(data.appointmentId).get();
-          appointment = appointmentSnap.exists ? appointmentSnap.data() || {} : null;
+    const collection = db.collection(PHOTO_COLLECTION);
+    const snapshots = await Promise.all([
+      collection.where("expiresAt", "<=", Timestamp.now()).limit(100).get(),
+      collection.where("retentionPolicyVersion", "<", 4).limit(100).get(),
+      collection.where("expiresAt", "==", null).limit(100).get()
+    ]);
+    const candidates = new Map(snapshots.flatMap(snap => snap.docs.map(doc => [doc.id, doc.ref])));
+    const results = await Promise.allSettled([...candidates.values()].map(async ref => {
+      const claimed = await db.runTransaction(async tx => {
+        const data = (await tx.get(ref)).data();
+        if (!data) return null;
+        if (!["active", "error", "deleting"].includes(data.status)) {
+          tx.update(ref, { retentionPolicyVersion: 4, expiresAt: FieldValue.delete() });
+          return null;
         }
-
-        if (appointment && isPendingOnlineRequest(appointment)) {
-          await docSnap.ref.set({
-            retentionState: "pending_appointment_decision",
-            retentionPolicyVersion: 3,
-            expiresAt: FieldValue.delete(),
-            retentionDeferredAt: FieldValue.serverTimestamp()
-          }, { merge: true });
-          return;
+        const appointmentRef = data.appointmentId ? db.collection("appointments").doc(data.appointmentId) : null;
+        const appointment = appointmentRef ? (await tx.get(appointmentRef)).data() : null;
+        const deadlineMs = appointment?.photoReviewToken === ref.id
+          ? getPhotoRetentionDeadlineMs(appointment) : null;
+        if (data.status !== "deleting" && deadlineMs !== null && deadlineMs > Date.now()) {
+          tx.update(ref, {
+            retentionState: "scheduled_visit",
+            retentionPolicyVersion: 4,
+            expiresAt: Timestamp.fromMillis(deadlineMs)
+          });
+          return null;
         }
-
-        const existingDeadlineMs = data.expiresAt?.toMillis ? data.expiresAt.toMillis() : 0;
-        const fallbackDecisionMs = data.retentionPolicyVersion === 3 && existingDeadlineMs
-          ? existingDeadlineMs - PHOTO_TTL_MS
-          : nowMs;
-        const decisionDeadlineMs = getPhotoRetentionDeadlineMs(
-          appointment,
-          PHOTO_TTL_MS,
-          fallbackDecisionMs
-        );
-        if (decisionDeadlineMs && decisionDeadlineMs > nowMs) {
-          const retentionStartedAt = appointment.status === "confirmed"
-            ? appointment.confirmedAt
-            : (appointment.status === "declined" ? appointment.declinedAt : appointment.canceledAt);
-          await docSnap.ref.set({
-            retentionState: "decision_made",
-            retentionPolicyVersion: 3,
-            decisionStatus: appointment.status,
-            retentionStartedAt: retentionStartedAt || FieldValue.serverTimestamp(),
-            expiresAt: Timestamp.fromMillis(decisionDeadlineMs)
-          }, { merge: true });
-          return;
-        }
-
-        await deletePhotoFiles(data.files || []);
-        await docSnap.ref.set({
+        tx.update(ref, { status: "deleting", retentionPolicyVersion: 4, expiresAt: Timestamp.now() });
+        return { files: data.files || [], appointmentRef };
+      });
+      if (!claimed) return;
+      await deletePhotoFiles(claimed.files);
+      await db.runTransaction(async tx => {
+        const appointment = claimed.appointmentRef ? (await tx.get(claimed.appointmentRef)).data() : null;
+        tx.update(ref, {
           status: "expired",
           retentionState: "expired",
-          retentionPolicyVersion: 3,
+          expiresAt: FieldValue.delete(),
+          files: FieldValue.delete(),
           filesDeletedAt: FieldValue.serverTimestamp(),
           expiredAt: FieldValue.serverTimestamp()
-        }, { merge: true });
-
-        if (data.appointmentId) {
-          await db.collection("appointments").doc(data.appointmentId).set({
+        });
+        if (appointment?.photoReviewToken === ref.id) {
+          tx.update(claimed.appointmentRef, {
             photoRefs: FieldValue.delete(),
             photoLinks: FieldValue.delete(),
             photoReviewToken: FieldValue.delete(),
             photoReviewUrl: FieldValue.delete(),
             photosExpiredAt: FieldValue.serverTimestamp()
-          }, { merge: true });
+          });
         }
-      }
+      });
     }));
+    results.forEach(result => {
+      if (result.status === "rejected") console.error("Scheduled booking photo cleanup will retry:", result.reason?.code || "unknown");
+    });
   }
 );
 

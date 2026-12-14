@@ -149,6 +149,14 @@
     function showUnavailable(message) {
       status.textContent = message || 'This photo link is not available.';
       photosEl.classList.add('hidden');
+      photosEl.replaceChildren();
+    }
+
+    function watchPhotoExpiration(deadline) {
+      if (!Number.isFinite(deadline)) return;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) showUnavailable('This photo link has expired.');
+      else setTimeout(() => watchPhotoExpiration(deadline), Math.min(remaining, 2147483647));
     }
 
     if (!token) {
@@ -162,14 +170,21 @@
             showUnavailable('This photo link has no available photos.');
             return;
           }
-          status.textContent = 'These photos are available from this temporary link for up to 24 hours after the booking request was sent.';
-          photosEl.innerHTML = photos.map((photo, index) => `
-            <figure class="photo">
-              <img src="${photo.dataUrl}" alt="Booking photo ${index + 1}">
-              <figcaption>${photo.name || 'Booking photo'}</figcaption>
-            </figure>
-          `).join('');
+          status.textContent = 'Photos are available until two hours after the scheduled appointment starts.';
+          for (const [index, photo] of photos.entries()) {
+            if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photo.dataUrl)) continue;
+            const figure = document.createElement('figure');
+            figure.className = 'photo';
+            const image = document.createElement('img');
+            image.src = photo.dataUrl;
+            image.alt = 'Booking photo ' + (index + 1);
+            const caption = document.createElement('figcaption');
+            caption.textContent = photo.name || 'Booking photo';
+            figure.append(image, caption);
+            photosEl.append(figure);
+          }
           photosEl.classList.remove('hidden');
+          watchPhotoExpiration(result.data?.expiresAtMillis);
         })
         .catch(error => {
           const message = error?.message || '';

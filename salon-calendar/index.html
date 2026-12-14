@@ -38,6 +38,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 
 <link rel="stylesheet" href="/calendar-layout.css">
+<link rel="stylesheet" href="/booking-photo-dialog.css">
 
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
 
@@ -339,6 +340,12 @@ stroke-linejoin="round">
 
 <div id="clientHistoryLinkRow" class="ap-row client-history-link-row is-hidden">
   <button type="button" id="clientHistoryLink" class="client-history-link">Client History</button>
+  <button type="button" id="appointmentPhotoButton" hidden aria-label="Open booking photos" title="Open booking photos">
+    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 7h4l2-3h4l2 3h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/>
+      <circle cx="12" cy="13.5" r="3.5"/>
+    </svg>
+  </button>
 </div>
 
 <div id="appointmentHistoryLinkRow" class="ap-row appointment-history-link-row is-hidden">
@@ -406,6 +413,15 @@ stroke-linejoin="round">
 <!-- 5. OFF WORK MODAL -->
 <!-- Single off, weekly off, vacation -->
 <!-- ===================== -->
+
+<dialog id="appointmentPhotoDialog" aria-labelledby="appointmentPhotoTitle">
+  <div class="appointment-photo-header">
+    <h3 id="appointmentPhotoTitle">Booking photos</h3>
+    <button type="button" id="closeAppointmentPhoto" autofocus aria-label="Close photos">×</button>
+  </div>
+  <p id="appointmentPhotoStatus" role="status"></p>
+  <div id="appointmentPhotoImages"></div>
+</dialog>
 
 <div id="clientHistoryModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="clientHistoryTitle">
   <div class="modal-content client-history-content">
@@ -1171,6 +1187,7 @@ const getStaffActivityLog = httpsCallable(functions, "getStaffActivityLog");
 const setStaffOnboardingState = httpsCallable(functions, "setStaffOnboardingState");
 const setReleaseNoticeState = httpsCallable(functions, "setReleaseNoticeState");
 const getAppointmentClientHistory = httpsCallable(functions, "getAppointmentClientHistory");
+const getOnlineBookingPhotos = httpsCallable(functions, "getOnlineBookingPhotos");
 const addDashMonitorAppointment = httpsCallable(functions, "addDashMonitorAppointment");
 const detectStaffChatLanguageCall = httpsCallable(functions, "detectStaffChatLanguage");
 const translateStaffChatMessageCall = httpsCallable(functions, "translateStaffChatMessage");
@@ -4298,6 +4315,87 @@ function updateAppointmentGroupControls() {
   updateAppointmentGroupReadonlyOverflow();
 }
 
+const appointmentPhotoButton = document.getElementById('appointmentPhotoButton');
+const appointmentPhotoDialog = document.getElementById('appointmentPhotoDialog');
+const appointmentPhotoStatus = document.getElementById('appointmentPhotoStatus');
+const appointmentPhotoImages = document.getElementById('appointmentPhotoImages');
+let appointmentPhotoToken = '';
+let appointmentPhotoExpiryTimer;
+let appointmentPhotoRequest = 0;
+
+function setAppointmentPhotoDeadline(deadline) {
+  clearTimeout(appointmentPhotoExpiryTimer);
+  const delay = deadline - Date.now();
+  if (delay > 0) {
+    appointmentPhotoExpiryTimer = setTimeout(() => setAppointmentPhotoDeadline(deadline), Math.min(delay, 2 ** 31 - 1));
+    return;
+  }
+  appointmentPhotoToken = '';
+  appointmentPhotoButton.hidden = true;
+  appointmentPhotoImages.replaceChildren();
+  appointmentPhotoStatus.textContent = 'This photo link has expired.';
+}
+
+function updateAppointmentPhotoButton(appointment, allowed) {
+  clearTimeout(appointmentPhotoExpiryTimer);
+  const token = String(appointment?.photoReviewToken || '');
+  const date = String(appointment?.date || '');
+  const start = appointment?.start;
+  appointmentPhotoToken = '';
+  appointmentPhotoButton.hidden = true;
+  if (!allowed || !/^[A-Za-z0-9_-]{20,120}$/.test(token) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isInteger(start)) return;
+  const localStart = Date.parse(date + 'T08:00:00Z') + start * 15 * 60000;
+  if (!Number.isFinite(localStart)) return;
+  const localOffset = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Edmonton', timeZoneName: 'longOffset'
+  }).formatToParts(new Date(localStart)).find(part => part.type === 'timeZoneName')?.value;
+  const offset = /^GMT([+-])(\d{2}):(\d{2})$/.exec(localOffset || '');
+  if (!offset) return;
+  const deadline = localStart - (offset[1] === '-' ? -1 : 1) * (Number(offset[2]) * 60 + Number(offset[3])) * 60000 + 2 * 60 * 60000;
+  if (deadline <= Date.now()) return;
+  appointmentPhotoToken = token;
+  appointmentPhotoButton.hidden = false;
+  setAppointmentPhotoDeadline(deadline);
+}
+
+appointmentPhotoButton.addEventListener('click', async () => {
+  const token = appointmentPhotoToken;
+  if (!token || appointmentPhotoDialog.open) return;
+  const request = ++appointmentPhotoRequest;
+  appointmentPhotoStatus.textContent = 'Opening photos…';
+  appointmentPhotoImages.replaceChildren();
+  appointmentPhotoDialog.showModal();
+  document.body.classList.add('appointment-photo-open');
+  try {
+    const { data } = await getOnlineBookingPhotos({ token });
+    if (!appointmentPhotoDialog.open || request !== appointmentPhotoRequest || token !== appointmentPhotoToken) return;
+    if (Number.isFinite(data?.expiresAtMillis)) setAppointmentPhotoDeadline(data.expiresAtMillis);
+    if (!appointmentPhotoToken) return;
+    for (const photo of data?.photos || []) {
+      if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photo.dataUrl)) continue;
+      const img = document.createElement('img');
+      img.src = photo.dataUrl;
+      img.alt = 'Booking photo ' + (appointmentPhotoImages.childElementCount + 1);
+      appointmentPhotoImages.append(img);
+    }
+    appointmentPhotoStatus.textContent = appointmentPhotoImages.childElementCount ? '' : 'No photos are available.';
+  } catch (error) {
+    if (!appointmentPhotoDialog.open || request !== appointmentPhotoRequest) return;
+    if (error?.code === 'functions/failed-precondition' || error?.code === 'functions/not-found') {
+      setAppointmentPhotoDeadline(0);
+    } else {
+      appointmentPhotoStatus.textContent = 'Photos could not be opened. Please try again.';
+    }
+  }
+});
+document.getElementById('closeAppointmentPhoto').addEventListener('click', () => appointmentPhotoDialog.close());
+appointmentPhotoDialog.addEventListener('close', () => {
+  appointmentPhotoRequest += 1;
+  appointmentPhotoImages.replaceChildren();
+  document.body.classList.remove('appointment-photo-open');
+});
+
 function updateClientHistoryLink(appointment = null) {
   const roleCanView = currentUserRole === 'manager' || currentUserRole === 'staff';
   const source = String(appointment?.source || '').trim().toLowerCase();
@@ -4310,7 +4408,9 @@ function updateClientHistoryLink(appointment = null) {
     appointment.hasClientHistory === true &&
     usesClientHistory
   );
-  clientHistoryLinkRow?.classList.toggle('is-hidden', !visible);
+  updateAppointmentPhotoButton(appointment, roleCanView && (source === 'online_booking' || type === 'online_booking_request'));
+  clientHistoryLinkRow?.classList.toggle('is-hidden', !visible && appointmentPhotoButton.hidden);
+  if (clientHistoryLink) clientHistoryLink.hidden = !visible;
   if (clientHistoryLink) clientHistoryLink.disabled = !visible;
 }
 
@@ -6293,6 +6393,7 @@ window.resetPassword = async () => {
 };
 
   function closeAllMainModals() {
+  if (appointmentPhotoDialog.open) appointmentPhotoDialog.close();
   const ids = [    'staffModal',
     'searchModal',
     'analyticsModal',
@@ -11014,6 +11115,7 @@ window.confirmStaffDelete = async () => {
 //====================================================================//
 
 window.closeAppointment = () => {
+   if (appointmentPhotoDialog.open) appointmentPhotoDialog.close();
    window.closeClientHistory();
    window.closeAppointmentHistory();
    document.getElementById('appointmentStatusBlock').style.display = 'none';
@@ -13200,7 +13302,7 @@ window.addEventListener('DOMContentLoaded', () => {
 </button>
 <div id="toastContainer"></div>
 <script>
-const CALENDAR_APP_VERSION = '2026-12-05.4';
+const CALENDAR_APP_VERSION = '2026-12-14.1';
 let calendarServiceWorkerRegistration = null;
 let calendarUpdateReloadRequested = false;
 let calendarAvailableVersion = '';

@@ -1,0 +1,64 @@
+#appointmentPhotoButton {
+  appearance: none;
+  border: 0;
+  background: none;
+  color: #263b38;
+  padding: 0 4px;
+  min-width: 30px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#appointmentPhotoButton svg {
+  display: block;
+  margin: auto;
+}
+
+#appointmentPhotoButton[hidden], #clientHistoryLink[hidden] { display: none; }
+
+.client-history-link-row { flex-wrap: nowrap; }
+
+body.appointment-photo-open { overflow: hidden; }
+
+#appointmentPhotoDialog {
+  box-sizing: border-box;
+  width: min(92vw, 620px);
+  max-height: min(86vh, 740px);
+  max-height: min(86dvh, 740px);
+  overflow: auto;
+  padding: 0 16px 16px;
+  border: 0;
+  border-radius: 16px;
+  background: white;
+  color: #202424;
+  overscroll-behavior: contain;
+}
+
+#appointmentPhotoDialog::backdrop { background: rgb(0 0 0 / 50%); }
+
+.appointment-photo-header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: white;
+  padding: 8px 0;
+}
+
+.appointment-photo-header h3 { margin: 0; }
+
+#closeAppointmentPhoto {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 25px;
+  line-height: 1;
+  min-width: 36px;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+#appointmentPhotoImages { display: grid; gap: 12px; }
+#appointmentPhotoImages img { display: block; max-width: 100%; margin: auto; }
+#appointmentPhotoStatus:empty { display: none; }

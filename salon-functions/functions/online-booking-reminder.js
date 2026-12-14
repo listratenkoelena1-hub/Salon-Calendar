@@ -39,6 +39,20 @@ function toLocalMinuteIndex({ year, month, day, hour = 0, minute = 0 }) {
   return Math.floor(Date.UTC(year, month - 1, day, hour, minute) / 60000);
 }
 
+function getAppointmentStartMillis(appointment, timeZone = DEFAULT_TIME_ZONE) {
+  const date = parseDateKey(appointment?.date);
+  const start = appointment?.start;
+  if (!date || !Number.isInteger(start) || start < -1 || start > 48) return null;
+  const local = toLocalMinuteIndex({ ...date, hour: 8, minute: start * 15 });
+  const probe = new Date(local * 60000);
+  if (probe.getUTCFullYear() !== date.year || probe.getUTCMonth() !== date.month - 1 ||
+      probe.getUTCDate() !== date.day) return null;
+  const offset = local - toLocalMinuteIndex(getZonedDateTimeParts(probe, timeZone));
+  const millis = (local + offset) * 60000;
+  return toLocalMinuteIndex(getZonedDateTimeParts(new Date(millis), timeZone)) === local
+    ? millis : null;
+}
+
 function getMinutesUntilAppointment(appointment, now = new Date(), timeZone = DEFAULT_TIME_ZONE) {
   const dateParts = parseDateKey(appointment?.date);
   const start = Number(appointment?.start);
@@ -121,6 +135,7 @@ module.exports = {
   buildOnlineBookingReminderBody,
   formatReminderDate,
   formatReminderTime,
+  getAppointmentStartMillis,
   getMinutesUntilAppointment,
   getReminderDateKeys,
   isOnlineBookingReminderDue

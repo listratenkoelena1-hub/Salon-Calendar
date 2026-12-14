@@ -134,24 +134,20 @@ test("client cancellation comments remain optional and appear on a separate mess
   );
 });
 
-test("starts the photo deletion clock 24 hours after confirmation or decline", () => {
-  const ttl = 24 * 60 * 60 * 1000;
-  const confirmedAt = Date.UTC(2026, 8, 6, 18, 0, 0);
-  const declinedAt = Date.UTC(2026, 8, 7, 2, 30, 0);
+test("photos expire two hours after the Edmonton appointment starts, independent of booking status", () => {
+  for (const status of ["request", "confirmed", "declined", "cancelled"]) {
+    assert.equal(getPhotoRetentionDeadlineMs({
+      date: "2027-01-15", start: 24, status, confirmedAt: Date.UTC(2026, 11, 14)
+    }), Date.UTC(2027, 0, 15, 23));
+  }
+});
 
-  assert.equal(
-    getPhotoRetentionDeadlineMs({ status: "confirmed", confirmedAt }, ttl),
-    confirmedAt + ttl
-  );
-  assert.equal(
-    getPhotoRetentionDeadlineMs({ status: "declined", declinedAt }, ttl),
-    declinedAt + ttl
-  );
-  assert.equal(getPhotoRetentionDeadlineMs({ status: "request" }, ttl), null);
-  assert.equal(
-    getPhotoRetentionDeadlineMs({ status: "cancelled", canceled: true, canceledAt: declinedAt }, ttl),
-    declinedAt + ttl
-  );
+test("photo expiry follows rescheduling and uses the seasonal Edmonton offset", () => {
+  assert.equal(getPhotoRetentionDeadlineMs({ date: "2027-03-13", start: 8 }), Date.UTC(2027, 2, 13, 19));
+  assert.equal(getPhotoRetentionDeadlineMs({ date: "2027-03-14", start: 12 }), Date.UTC(2027, 2, 14, 19));
+  assert.equal(getPhotoRetentionDeadlineMs({ date: "2027-03-14", start: 24 }), Date.UTC(2027, 2, 14, 22));
+  assert.equal(getPhotoRetentionDeadlineMs({ date: "2027-02-30", start: 24 }), null);
+  assert.equal(getPhotoRetentionDeadlineMs({ date: "2027-03-14" }), null);
 });
 
 test("hashes one-time codes and session tokens without storing either value", () => {
